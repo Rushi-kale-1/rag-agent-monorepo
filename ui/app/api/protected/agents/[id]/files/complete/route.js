@@ -1,3 +1,4 @@
+import { enqueueFile } from "@/lib/ingestion";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
@@ -48,16 +49,26 @@ export async function POST(request, { params }) {
       });
     }
 
-    await agentFileDas.updateAgentFile(
-      { _id: file._id },
+    const result = await agentFileDas.updateAgentFile(
+      { _id: file._id, uploadStatus: "uploading" },
       {
         uploadStatus: "uploaded",
+        ingestionStatus: "queued",
         multipartUploadId: null,
         updatedAt: new Date(),
       }
     );
 
-    return Response.json({ success: true });
+    if (result.modifiedCount) {
+      // The consumer also republishes stale queued records after an outage.
+      try {
+        const messageId = await enqueueFile(file._id);
+        await agentFileDas.updateAgentFile({ _id: file._id, ingestionStatus: "queued" }, { messageId });
+      } catch (error) {
+        console.error("Ingestion dispatch delayed", error.message);
+      }
+    }
+    return Response.json({ success: true }, { status: 202 });
   } catch (error) {
     console.error("POST /api/protected/agents/[id]/files/complete error:", error);
 

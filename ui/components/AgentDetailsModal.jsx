@@ -57,8 +57,8 @@ export default function AgentDetailsModal({ agent, onClose, onAgentUpdated }) {
   const [filePendingDeletion, setFilePendingDeletion] = useState(null);
   const [isDeletingFile, setIsDeletingFile] = useState(false);
 
-  const loadFiles = useCallback(async () => {
-    setIsLoadingFiles(true);
+  const loadFiles = useCallback(async (silent = false) => {
+    if (!silent) setIsLoadingFiles(true);
 
     try {
       const response = await fetch(`/api/protected/agents/${agent._id}/files`, {
@@ -81,6 +81,12 @@ export default function AgentDetailsModal({ agent, onClose, onAgentUpdated }) {
 
     return () => window.clearTimeout(loadTimer);
   }, [loadFiles]);
+
+  useEffect(() => {
+    if (!files.some((file) => ["queued", "processing"].includes(file.ingestionStatus))) return;
+    const timer = window.setInterval(() => void loadFiles(true), 3000);
+    return () => window.clearInterval(timer);
+  }, [files, loadFiles]);
 
   async function saveInstructions() {
     setIsSaving(true);
@@ -253,7 +259,11 @@ export default function AgentDetailsModal({ agent, onClose, onAgentUpdated }) {
     {
       key: "status",
       label: "Status",
-      render: (file) => <span className="font-mono text-[8px] uppercase tracking-[0.1em] text-[#477A5A]">{file.uploadStatus}</span>,
+      render: (file) => (
+        <span className={`font-mono text-[9px] uppercase tracking-[0.1em] ${file.ingestionStatus === "failed" ? "text-red-700" : "text-[#477A5A]"}`}>
+          {file.ingestionStatus === "completed" ? "Indexed" : file.ingestionStatus || file.uploadStatus}
+        </span>
+      ),
     },
     {
       key: "actions",

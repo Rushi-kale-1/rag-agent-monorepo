@@ -1,0 +1,91 @@
+from abc import ABC, abstractmethod
+
+import numpy as np
+import requests
+from fastembed import TextEmbedding
+
+
+class EmbeddingStrategy(ABC):
+    model_id: str
+    dimensions: int
+
+    @abstractmethod
+    def embed(self, texts: list[str]) -> list[np.ndarray]:
+        """Embed a batch of document chunks."""
+
+    @abstractmethod
+    def query_embed(self, text: str) -> np.ndarray:
+        """Embed a retrieval query in the same vector space."""
+
+
+class LocalEmbeddingStrategy(EmbeddingStrategy):
+    model_id = "sentence-transformers/all-MiniLM-L6-v2"
+    dimensions = 384
+
+    def __init__(self):
+        self.model = TextEmbedding(self.model_id, threads=2)
+
+    def embed(self, texts):
+        return list(self.model.embed(texts))
+
+    def query_embed(self, text):
+        return next(self.model.query_embed(text))
+
+
+class GeminiEmbeddingStrategy(EmbeddingStrategy):
+    def __init__(self, api_key, model, dimensions):
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY is required")
+        if model not in ("gemini-embedding-2", "gemini-embedding-001"):
+            raise ValueError("Unsupported Gemini embedding model")
+        if not 128 <= dimensions <= 3072:
+            raise ValueError("Gemini dimensions must be between 128 and 3072")
+        self.api_key = api_key
+        self.model = model
+        self.dimensions = dimensions
+        self.model_id = f"{model}:{dimensions}"
+
+    def _embed(self, texts, query=False):
+        requests_payload = []
+        for text in texts:
+            payload = {
+                "model": f"models/{self.model}",
+                "outputDimensionality": self.dimensions,
+            }
+            if self.model == "gemini-embedding-2":
+                text = (
+                    f"task: search result | query: {text}"
+                    if query
+                    else f"title: none | text: {text}"
+                )
+            else:
+                payload["taskType"] = (
+                    "RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
+                )
+            payload["content"] = {"parts": [{"text": text}]}
+            requests_payload.append(payload)
+
+        response = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:batchEmbedContents",
+            headers={"x-goog-api-key": self.api_key},
+            json={"requests": requests_payload},
+            timeout=60,
+        )
+        response.raise_for_status()
+        embeddings = response.json()["embeddings"]
+        if len(embeddings) != len(texts):
+            raise ValueError("Unexpected Gemini embedding count")
+        vectors = []
+        for embedding in embeddings:
+            vector = np.asarray(embedding["values"], dtype=np.float32)
+            norm = np.linalg.norm(vector)
+            if vector.shape != (self.dimensions,) or not np.isfinite(norm) or norm == 0:
+                raise ValueError("Invalid Gemini embedding")
+            vectors.append(vector / norm)
+        return vectors
+
+    def embed(self, texts):
+        return self._embed(texts)
+
+    def query_embed(self, text):
+        return self._embed([text], query=True)[0]

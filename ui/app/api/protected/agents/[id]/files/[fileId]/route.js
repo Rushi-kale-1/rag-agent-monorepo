@@ -1,3 +1,4 @@
+import { connectDB } from "@/lib/db/mongoDbConnection";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
@@ -31,6 +32,12 @@ export async function DELETE(request, { params }) {
     await deleteStoredObject(file.objectKey);
     await agentFileDas.deleteAgentFile({ _id: file._id });
 
+    const db = await connectDB();
+    await db.collection("agent_vectors").deleteMany({
+      "metadata.fileId": file._id.toString(),
+      "metadata.agentId": id,
+      "metadata.userId": access.userId,
+    });
     return Response.json({ success: true });
   } catch (error) {
     console.error("DELETE /api/protected/agents/[id]/files/[fileId] error:", error);
