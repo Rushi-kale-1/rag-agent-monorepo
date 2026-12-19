@@ -18,11 +18,25 @@ class EmbeddingStrategy(ABC):
         """Embed a retrieval query in the same vector space."""
 
 
-class LocalEmbeddingStrategy(EmbeddingStrategy):
+class FastEmbedEmbeddingStrategy(EmbeddingStrategy):
     model_id = "sentence-transformers/all-MiniLM-L6-v2"
     dimensions = 384
 
-    def __init__(self):
+    def __init__(self, model=model_id, dimensions=None):
+        supported = next(
+            (
+                entry
+                for entry in TextEmbedding.list_supported_models()
+                if entry["model"].lower() == model.lower()
+            ),
+            None,
+        )
+        if supported is None:
+            raise ValueError(f"Unsupported FastEmbed model: {model}")
+        self.model_id = supported["model"]
+        self.dimensions = supported["dim"]
+        if dimensions is not None and dimensions != self.dimensions:
+            raise ValueError(f"{self.model_id} requires {self.dimensions} dimensions")
         self.model = TextEmbedding(self.model_id, threads=2)
 
     def embed(self, texts):
@@ -35,7 +49,7 @@ class LocalEmbeddingStrategy(EmbeddingStrategy):
 class GeminiEmbeddingStrategy(EmbeddingStrategy):
     def __init__(self, api_key, model, dimensions):
         if not api_key:
-            raise ValueError("GEMINI_API_KEY is required")
+            raise ValueError("EMBEDDING_API_KEY is required for Gemini")
         if model not in ("gemini-embedding-2", "gemini-embedding-001"):
             raise ValueError("Unsupported Gemini embedding model")
         if not 128 <= dimensions <= 3072:

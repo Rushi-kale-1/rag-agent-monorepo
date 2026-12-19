@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import mongomock
 import numpy as np
 
-from .embeddings.strategy import LocalEmbeddingStrategy
+from .embeddings.strategy import FastEmbedEmbeddingStrategy
 from .rag import retrieve
 
 
@@ -24,13 +24,13 @@ class RetrievalTests(unittest.TestCase):
             db.agent_vectors.insert_one(
                 {
                     "metadata": {"userId": user, "agentId": scope},
-                    "model": LocalEmbeddingStrategy.model_id,
+                    "model": FastEmbedEmbeddingStrategy.model_id,
                     "vector": [1.0],
                     "generation": generation,
                 }
             )
         model = Mock()
-        model.model_id = LocalEmbeddingStrategy.model_id
+        model.model_id = FastEmbedEmbeddingStrategy.model_id
         model.query_embed.return_value = np.array([1.0])
         results = retrieve(db, model, "alice", agent, "research")
         self.assertEqual(len(results), 1)
@@ -49,9 +49,9 @@ class EmbeddingStrategyTests(unittest.TestCase):
 
         settings = {
             "EMBEDDING_PROVIDER": "gemini",
-            "GEMINI_API_KEY": "test-key",
-            "GEMINI_EMBEDDING_MODEL": "gemini-embedding-2",
-            "GEMINI_EMBEDDING_DIMENSIONS": "1536",
+            "EMBEDDING_API_KEY": "test-key",
+            "EMBEDDING_MODEL": "gemini-embedding-2",
+            "EMBEDDING_DIMENSIONS": "1536",
         }
         with patch.dict("os.environ", settings):
             model = EmbeddingFactory.create()
@@ -85,9 +85,9 @@ class EmbeddingStrategyTests(unittest.TestCase):
 
         settings = {
             "EMBEDDING_PROVIDER": "ollama",
-            "OLLAMA_BASE_URL": "http://localhost:11434/",
-            "OLLAMA_EMBEDDING_MODEL": "embeddinggemma",
-            "OLLAMA_EMBEDDING_DIMENSIONS": "768",
+            "EMBEDDING_BASE_URL": "http://localhost:11434/",
+            "EMBEDDING_MODEL": "embeddinggemma",
+            "EMBEDDING_DIMENSIONS": "768",
         }
         with patch.dict("os.environ", settings):
             model = EmbeddingFactory.create()
@@ -111,3 +111,33 @@ class EmbeddingStrategyTests(unittest.TestCase):
             post.return_value.json.return_value = {"embeddings": [[1.0] * 384]}
             with self.assertRaises(ValueError):
                 model.query_embed("FastAPI?")
+
+    def test_fastembed_factory_uses_native_dimension(self):
+        from unittest.mock import patch
+
+        from .embeddings.factory import EmbeddingFactory
+        from .embeddings.strategy import FastEmbedEmbeddingStrategy
+
+        settings = {
+            "EMBEDDING_PROVIDER": "fastembed",
+            "EMBEDDING_MODEL": "sentence-transformers/all-MiniLM-L6-v2",
+            "EMBEDDING_DIMENSIONS": "384",
+        }
+        with (
+            patch.dict("os.environ", settings, clear=True),
+            patch("service.embeddings.strategy.TextEmbedding") as engine,
+        ):
+            engine.list_supported_models.return_value = [
+                {"model": settings["EMBEDDING_MODEL"], "dim": 384}
+            ]
+            model = EmbeddingFactory.create()
+            self.assertIsInstance(model, FastEmbedEmbeddingStrategy)
+            self.assertEqual(model.dimensions, 384)
+            engine.assert_called_once_with(settings["EMBEDDING_MODEL"], threads=2)
+
+            settings["EMBEDDING_DIMENSIONS"] = "1536"
+            with (
+                patch.dict("os.environ", settings, clear=True),
+                self.assertRaises(ValueError),
+            ):
+                EmbeddingFactory.create()
