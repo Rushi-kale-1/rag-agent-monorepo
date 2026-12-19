@@ -89,3 +89,41 @@ class GeminiEmbeddingStrategy(EmbeddingStrategy):
 
     def query_embed(self, text):
         return self._embed([text], query=True)[0]
+
+
+class OllamaEmbeddingStrategy(EmbeddingStrategy):
+    def __init__(self, base_url, model, dimensions):
+        if not model or dimensions < 1:
+            raise ValueError("Ollama requires a model and positive dimensions")
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.dimensions = dimensions
+        self.model_id = f"ollama:{model}:{dimensions}"
+
+    def embed(self, texts):
+        response = requests.post(
+            f"{self.base_url}/api/embed",
+            json={
+                "model": self.model,
+                "input": texts,
+                "dimensions": self.dimensions,
+                "truncate": False,
+            },
+            timeout=120,
+        )
+        response.raise_for_status()
+        embeddings = response.json()["embeddings"]
+        if len(embeddings) != len(texts):
+            raise ValueError("Unexpected Ollama embedding count")
+
+        vectors = []
+        for embedding in embeddings:
+            vector = np.asarray(embedding, dtype=np.float32)
+            norm = np.linalg.norm(vector)
+            if vector.shape != (self.dimensions,) or not np.isfinite(norm) or norm == 0:
+                raise ValueError("Invalid Ollama embedding")
+            vectors.append(vector / norm)
+        return vectors
+
+    def query_embed(self, text):
+        return self.embed([text])[0]

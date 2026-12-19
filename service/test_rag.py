@@ -76,3 +76,38 @@ class EmbeddingStrategyTests(unittest.TestCase):
                 payload["content"]["parts"][0]["text"],
                 "task: search result | query: FastAPI?",
             )
+
+    def test_ollama_factory_batch_query_and_dimension_validation(self):
+        from unittest.mock import patch
+
+        from .embeddings.factory import EmbeddingFactory
+        from .embeddings.strategy import OllamaEmbeddingStrategy
+
+        settings = {
+            "EMBEDDING_PROVIDER": "ollama",
+            "OLLAMA_BASE_URL": "http://localhost:11434/",
+            "OLLAMA_EMBEDDING_MODEL": "embeddinggemma",
+            "OLLAMA_EMBEDDING_DIMENSIONS": "768",
+        }
+        with patch.dict("os.environ", settings):
+            model = EmbeddingFactory.create()
+        self.assertIsInstance(model, OllamaEmbeddingStrategy)
+        self.assertEqual(model.model_id, "ollama:embeddinggemma:768")
+
+        with patch("service.embeddings.strategy.requests.post") as post:
+            post.return_value.json.return_value = {
+                "embeddings": [[1.0] * 768, [2.0] * 768]
+            }
+            vectors = model.embed(["FastAPI", "Redis"])
+            self.assertEqual(post.call_args.args[0], "http://localhost:11434/api/embed")
+            self.assertEqual(
+                post.call_args.kwargs["json"]["input"], ["FastAPI", "Redis"]
+            )
+            self.assertEqual(len(vectors), 2)
+            self.assertAlmostEqual(float(np.linalg.norm(vectors[0])), 1, places=5)
+
+            post.return_value.json.return_value = {"embeddings": [[1.0] * 768]}
+            self.assertEqual(model.query_embed("FastAPI?").shape, (768,))
+            post.return_value.json.return_value = {"embeddings": [[1.0] * 384]}
+            with self.assertRaises(ValueError):
+                model.query_embed("FastAPI?")
