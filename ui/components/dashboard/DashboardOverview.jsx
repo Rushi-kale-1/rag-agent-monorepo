@@ -194,7 +194,7 @@ function TokenUsage({ usage, page, onPageChange, interval, onIntervalChange, loa
   const columns = [
     { key: "time", label: "Time", render: (item) => <span className="whitespace-nowrap text-xs">{item.timestamp ? stamp.format(new Date(item.timestamp)) : "—"}</span> },
     { key: "model", label: "Model", render: (item) => <span className="text-xs">{item.provider} · {item.model}</span> },
-    { key: "step", label: "Step", render: (item) => <span className="text-xs">{item.stage === "decision" ? "Decision" : "Answer"}{!item.completed && " · interrupted"}</span> },
+    { key: "step", label: "Step", render: (item) => <span className="text-xs">{item.stage === "decision" ? "Decision" : item.stage === "title" ? "Title" : "Answer"}{!item.completed && " · interrupted"}</span> },
     ...[["inputTokens", "Input"], ["outputTokens", "Output"], ["totalTokens", "Total"]].map(([key, label]) => ({ key, label, render: (item) => <span className="text-xs tabular-nums">{item.usageAvailable ? number.format(item[key]) : "—"}</span> })),
   ];
   return (

@@ -41,7 +41,7 @@ Retrieval checks agent ownership before search and filters Qdrant results by own
 
 The strategy factories also accept `TEXT_PARSER_PROVIDER=plain` (TXT and Markdown) or `legacy` (the previous parser), and `VECTOR_DB_PROVIDER=mongo` for the previous vector store.
 
-Run the tests (including an in-memory Qdrant test) with `service/.envpy/bin/python -m pip install mongomock` followed by `service/.envpy/bin/python -m unittest service.test_rag`.
+Run the service tests (including an in-memory Qdrant test) with `service/.envpy/bin/python -m pip install mongomock` followed by `service/.envpy/bin/python -m unittest discover -s service/tests`. Run the UI's token chart tests with `node --test ui/tests/usageBuckets.test.mjs`.
 
 
 ## Ollama embeddings
@@ -99,10 +99,14 @@ The model tool supports OpenAI-compatible streaming APIs for OpenAI, OpenRouter,
 
 The workflow class is independent of HTTP and Firestore. It exposes one knowledge-base search tool to the configured model. The model may answer general conversation directly or request a search; the backend runs the existing vector/hybrid pipeline and returns numbered source excerpts for the final answer. The UI displays source excerpts and authenticated document downloads. The selected model and endpoint must support Chat Completions streamed function calls and tool-result messages; compatibility varies by provider and model. Unsupported configurations fail the turn and can be retried after changing the model. The first model response is buffered until the tool decision is complete; the answer after a search streams normally.
 
+Built-in model prompts and the knowledge-base tool description are defined in `service/prompt.py`. Agent-specific instructions remain configurable in the UI and are combined with the built-in chat instructions at runtime.
+
 Each agent's Model & instructions settings control how many previous completed user and assistant messages (0–40) are sent as context. The latest user question is always included; existing agents default to 40 previous messages. Source excerpts from earlier turns are not included in history, so knowledge-dependent follow-ups search again.
 
 Firestore stores `conversations/{conversationId}` with the owner, agent, title and timestamps, and a `messages` subcollection containing user and assistant messages, status, source citations, and timestamps. HTTP POST reserves a turn transactionally before starting generation. Partial responses are written at most several times per second. Snapshot listeners forward the current message state via SSE. A reconnect receives the current persisted state. The browser can retry a failed answer or an interrupted generation after its five-minute lease expires. Retries reuse the original user message ID and a fresh generation attempt prevents an older worker from overwriting the result.
 
 Chat history is paginated in Firestore: the newest page contains at most 100 user messages and their assistant responses, with a bounded live snapshot listener. Older and newer page controls replace the displayed page rather than accumulating all history in the browser. The newest page is live; return to it to send messages or retry a response.
+
+The first user message supplies the initial chat title. After the second assistant answer completes, the backend attempts one short background model request to generate a title from the first two exchanges. A failed attempt leaves the existing title in place. Users can rename chats manually, and a manual title is never overwritten by automatic naming. The active chat's title is delivered through its live snapshot stream.
 
 Chat model usage is stored separately in the MongoDB `model_usage` collection, one record per model request, with UTC timestamp, user, agent, provider, model, request stage, completion status and provider-reported input, output and total tokens. The dashboard displays paginated records, aggregates by model and charts usage by hour, day, week or month in UTC. A search-backed answer normally generates two model requests. Missing provider usage is marked unavailable instead of estimated; historical chats and embedding requests are not included. Usage records remain when a chat is deleted.

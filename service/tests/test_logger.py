@@ -5,7 +5,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from .logger import ServiceLogger, get_logger
+from service.logger import ServiceLogger, get_logger
 
 
 class ServiceLoggerTests(unittest.TestCase):
