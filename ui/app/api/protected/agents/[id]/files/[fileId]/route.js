@@ -1,9 +1,8 @@
-import { connectDB } from "@/lib/db/mongoDbConnection";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
 import { agentFileDas } from "@/lib/db/collectionDas/agentFileDas";
-import { deleteStoredObject } from "@/lib/storage/idriveE2";
+import { enqueueDeletion } from "@/lib/ingestion";
 
 export async function DELETE(request, { params }) {
   try {
@@ -11,40 +10,51 @@ export async function DELETE(request, { params }) {
     const access = await getOwnedAgent(request, id);
 
     if (access.error) {
-      return Response.json(
-        { success: false, message: access.error },
-        { status: access.status }
-      );
+      return Response.json({ success: false, message: access.error }, { status: access.status });
+    }
+    if (!ObjectId.isValid(fileId)) {
+      return Response.json({ success: false, message: "File not found." }, { status: 404 });
     }
 
-    const file = await agentFileDas.getAgentFile({
-      _id: new ObjectId(fileId),
-      agentId: id,
-    });
-
+    const scope = { _id: new ObjectId(fileId), agentId: id };
+    const file = await agentFileDas.getAgentFile(scope);
     if (!file) {
-      return Response.json(
-        { success: false, message: "File not found." },
-        { status: 404 }
-      );
+      return Response.json({ success: false, message: "File not found." }, { status: 404 });
     }
 
-    await deleteStoredObject(file.objectKey);
-    await agentFileDas.deleteAgentFile({ _id: file._id });
+    if (file.uploadStatus !== "deleting") {
+      const now = new Date();
+      const update = {
+        uploadStatus: "deleting",
+        ingestionStatus: "deleting",
+        deletionRequestedAt: now,
+        deletionUserId: access.userId,
+        updatedAt: now,
+      };
+      // A previously issued upload URL can write until its 15-minute expiry.
+      if (file.uploadStatus === "uploading") {
+        update.deletionNotBefore = new Date(now.getTime() + 15 * 60 * 1000);
+      }
+      const result = await agentFileDas.updateAgentFile(
+        { ...scope, uploadStatus: file.uploadStatus }, update
+      );
+      if (!result.matchedCount) {
+        const current = await agentFileDas.getAgentFile(scope);
+        if (current && current.uploadStatus !== "deleting") {
+          return Response.json({ success: false, message: "File status changed. Please retry deletion." }, { status: 409 });
+        }
+      }
+    }
 
-    const db = await connectDB();
-    await db.collection("agent_vectors").deleteMany({
-      "metadata.fileId": file._id.toString(),
-      "metadata.agentId": id,
-      "metadata.userId": access.userId,
-    });
-    return Response.json({ success: true });
+    // MongoDB retains the request if Redis is unavailable; the service republishes it.
+    try {
+      await enqueueDeletion(file._id);
+    } catch (error) {
+      console.error("Deletion dispatch delayed", error.message);
+    }
+    return Response.json({ success: true, status: "deleting" }, { status: 202 });
   } catch (error) {
     console.error("DELETE /api/protected/agents/[id]/files/[fileId] error:", error);
-
-    return Response.json(
-      { success: false, message: "Unable to delete the file." },
-      { status: 500 }
-    );
+    return Response.json({ success: false, message: "Unable to delete the file." }, { status: 500 });
   }
 }

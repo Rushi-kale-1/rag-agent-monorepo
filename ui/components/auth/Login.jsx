@@ -10,10 +10,10 @@ import {
   EyeOff,
   Loader2,
   AlertCircle,
-  Command,
   ArrowUpRight,
 } from "lucide-react";
 
+import Brand from "@/components/Brand";
 import Notification from "@/components/Notification.jsx";
 
 export default function Login() {
@@ -139,7 +139,8 @@ export default function Login() {
 
         // Give the notification a moment to appear
         setTimeout(() => {
-          router.push("/dashboard");
+          const next = new URLSearchParams(window.location.search).get("next");
+          router.push(next === "/chat" ? "/chat" : "/dashboard");
         }, 800);
 
         return;
@@ -210,38 +211,8 @@ export default function Login() {
 
       <header className="flex h-14 items-center justify-between border-b border-[#D8D5CC] px-5 sm:px-8">
 
-        <div className="flex items-center gap-3">
+        <Brand />
 
-          <div className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-[#171717]">
-
-            <Command
-              className="h-3.5 w-3.5 text-[#F3F0E8]"
-              strokeWidth={2.2}
-            />
-
-          </div>
-
-          <span className="font-mono text-[11px] font-medium uppercase tracking-[0.18em]">
-            Operations
-          </span>
-
-        </div>
-
-        <div className="hidden items-center gap-5 font-mono text-[10px] uppercase tracking-[0.14em] text-[#6B6A64] sm:flex">
-
-          <span>
-            SECURE ACCESS
-          </span>
-
-          <span className="flex items-center gap-2">
-
-            <span className="h-1.5 w-1.5 rounded-full bg-[#477A5A]" />
-
-            SYSTEM ONLINE
-
-          </span>
-
-        </div>
 
       </header>
 
@@ -255,109 +226,10 @@ export default function Login() {
             EDITORIAL SIDE
         ================================================== */}
 
-        <section className="relative hidden overflow-hidden border-r border-[#D8D5CC] px-10 py-12 lg:flex lg:flex-col lg:justify-between xl:px-16">
-
-          <div>
-
-            <div className="mb-16 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[#6B6A64]">
-
-              <span className="h-px w-8 bg-[#E4572E]" />
-
-              Enterprise Control Layer
-
-            </div>
-
-            <div className="max-w-[580px]">
-
-              <p className="mb-5 font-mono text-[11px] uppercase tracking-[0.18em] text-[#E4572E]">
-                Operational Intelligence
-              </p>
-
-              <h2 className="text-[52px] font-bold leading-[0.98] tracking-[-0.045em] xl:text-[64px]">
-
-                Decisions
-                <br />
-
-                move faster
-                <br />
-
-                when systems
-                <br />
-
-                stay clear.
-
-              </h2>
-
-              <p className="mt-8 max-w-[470px] text-[15px] leading-7 text-[#6B6A64]">
-                A controlled workspace for teams that need reliable
-                information, structured workflows and decisions that
-                can withstand scrutiny.
-              </p>
-
-            </div>
-
-          </div>
-
-          <div>
-
-            {/* Signal line */}
-
-            <div className="mb-8 flex items-center gap-3">
-
-              <div className="h-px flex-1 bg-[#D8D5CC]" />
-
-              <div className="h-2 w-2 rotate-45 bg-[#E4572E]" />
-
-              <div className="h-px w-20 bg-[#E4572E]" />
-
-            </div>
-
-            <div className="grid grid-cols-3 border-t border-[#D8D5CC] pt-5">
-
-              <div>
-
-                <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-[#6B6A64]">
-                  Workspace
-                </p>
-
-                <p className="mt-2 text-sm font-semibold">
-                  Enterprise
-                </p>
-
-              </div>
-
-              <div>
-
-                <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-[#6B6A64]">
-                  Security
-                </p>
-
-                <p className="mt-2 text-sm font-semibold">
-                  Encrypted
-                </p>
-
-              </div>
-
-              <div>
-
-                <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-[#6B6A64]">
-                  Status
-                </p>
-
-                <p className="mt-2 flex items-center gap-2 text-sm font-semibold">
-
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#477A5A]" />
-
-                  Operational
-
-                </p>
-
-              </div>
-
-            </div>
-
-          </div>
-
+        <section className="relative hidden border-r border-[#D8D5CC] px-10 py-20 lg:flex lg:flex-col lg:justify-center xl:px-16">
+          <p className="mb-5 text-sm font-medium text-[#786399]">Welcome to Nexus</p>
+          <h2 className="max-w-lg text-[52px] font-bold leading-[1.05] tracking-[-0.045em]">Your knowledge, all in one place.</h2>
+          <p className="mt-6 max-w-md text-[15px] leading-7 text-[#6B6A64]">Create agents and keep their documents together in a simple workspace.</p>
         </section>
 
         {/* =================================================
@@ -405,8 +277,8 @@ export default function Login() {
               <p className="mt-3 max-w-[390px] text-[14px] leading-6 text-[#6B6A64]">
 
                 {isSignUp
-                  ? "Establish your account to access the operational workspace."
-                  : "Sign in to continue to your operational workspace."}
+                  ? "Create an account to get started."
+                  : "Sign in to continue to Nexus."}
 
               </p>
 
@@ -441,22 +313,18 @@ export default function Login() {
               className="mt-7 space-y-5"
             >
 
-              {/* Full Name */}
+              {/* Full name */}
 
               {isSignUp && (
                 <div>
 
                   <label
                     htmlFor="fullName"
-                    className="mb-2 flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[#6B6A64]"
+                    className="mb-2 flex items-center justify-between text-sm font-medium text-[#34332f]"
                   >
 
                     <span>
-                      Full Name
-                    </span>
-
-                    <span>
-                      01
+                      Full name
                     </span>
 
                   </label>
@@ -509,17 +377,11 @@ export default function Login() {
 
                 <label
                   htmlFor="email"
-                  className="mb-2 flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[#6B6A64]"
+                  className="mb-2 flex items-center justify-between text-sm font-medium text-[#34332f]"
                 >
 
                   <span>
-                    Email Address
-                  </span>
-
-                  <span>
-                    {isSignUp
-                      ? "02"
-                      : "01"}
+                    Email address
                   </span>
 
                 </label>
@@ -571,17 +433,11 @@ export default function Login() {
 
                 <label
                   htmlFor="password"
-                  className="mb-2 flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[#6B6A64]"
+                  className="mb-2 flex items-center justify-between text-sm font-medium text-[#34332f]"
                 >
 
                   <span>
-                    Access Key
-                  </span>
-
-                  <span>
-                    {isSignUp
-                      ? "03"
-                      : "02"}
+                    Password
                   </span>
 
                 </label>
@@ -684,7 +540,7 @@ export default function Login() {
                   {isSubmitting
                     ? isSignUp
                       ? "Creating workspace..."
-                      : "Authenticating..."
+                      : "Signing in..."
                     : isSignUp
                     ? "Create Account"
                     : "Sign In"}
@@ -706,8 +562,8 @@ export default function Login() {
               <span className="text-[12px] text-[#6B6A64]">
 
                 {isSignUp
-                  ? "Already have access?"
-                  : "New to the workspace?"}
+                  ? "Already have an account?"
+                  : "New to Nexus?"}
 
               </span>
 

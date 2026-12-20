@@ -7,21 +7,18 @@ import {
   AlertCircle,
   Bot,
   Check,
-  Clock3,
-  Database,
   Loader2,
-  MoreHorizontal,
   Plus,
-  Server,
   X,
 } from "lucide-react";
 
-import DataTable from "@/components/DataTable";
-import AgentDetailsModal from "@/components/AgentDetailsModal";
+import AgentGrid from "@/components/agents/AgentGrid";
+import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState([]);
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -36,11 +33,9 @@ export default function AgentsPage() {
   const [agentForm, setAgentForm] = useState({
     name: "",
     description: "",
-    model: "gpt-4.1-mini",
   });
 
   const [formErrors, setFormErrors] = useState({});
-  const [selectedAgent, setSelectedAgent] = useState(null);
 
   /*
    * Fetch agents
@@ -134,78 +129,6 @@ export default function AgentsPage() {
   }, [agents, search]);
 
   /*
-   * Statistics
-   */
-  const activeAgents = agents.filter(
-    (agent) =>
-      agent.status === "active" ||
-      agent.status === "running"
-  ).length;
-
-  const inactiveAgents = agents.filter(
-    (agent) =>
-      agent.status === "inactive" ||
-      agent.status === "disabled"
-  ).length;
-
-  /*
-   * Date
-   */
-  function formatDate(date) {
-    if (!date) {
-      return "—";
-    }
-
-    const parsedDate = new Date(date);
-
-    if (Number.isNaN(parsedDate.getTime())) {
-      return "—";
-    }
-
-    return parsedDate.toLocaleDateString(
-      "en-IN",
-      {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }
-    );
-  }
-
-  /*
-   * Status
-   */
-  function getStatus(agent) {
-    const status =
-      agent.status?.toLowerCase();
-
-    if (
-      status === "active" ||
-      status === "running"
-    ) {
-      return {
-        label: "Active",
-        color: "#477A5A",
-      };
-    }
-
-    if (
-      status === "inactive" ||
-      status === "disabled"
-    ) {
-      return {
-        label: "Inactive",
-        color: "#B84A45",
-      };
-    }
-
-    return {
-      label: "Unknown",
-      color: "#B8863B",
-    };
-  }
-
-  /*
    * Form change
    */
   function handleAgentFormChange(e) {
@@ -231,7 +154,6 @@ export default function AgentsPage() {
     setAgentForm({
       name: "",
       description: "",
-      model: "gpt-4.1-mini",
     });
 
     setFormErrors({});
@@ -261,10 +183,6 @@ export default function AgentsPage() {
     if (!agentForm.description.trim()) {
       errors.description =
         "Briefly describe what this agent does.";
-    }
-
-    if (!agentForm.model) {
-      errors.model = "Select a model.";
     }
 
     return errors;
@@ -299,7 +217,6 @@ export default function AgentsPage() {
             name: agentForm.name.trim(),
             description:
               agentForm.description.trim(),
-            model: agentForm.model,
           }),
         }
       );
@@ -316,26 +233,9 @@ export default function AgentsPage() {
         return;
       }
 
-      /*
-       * Add returned agent immediately.
-       * No need for another GET request.
-       */
-      if (data.agent) {
-        setAgents((prev) => [
-          data.agent,
-          ...prev,
-        ]);
-      } else {
-        await fetchAgents(true);
-      }
-
+      if (!data.agent?._id) throw new Error("Created agent is unavailable.");
       setIsAddAgentOpen(false);
-
-      setAgentForm({
-        name: "",
-        description: "",
-        model: "gpt-4.1-mini",
-      });
+      router.push("/agents/" + data.agent._id);
     } catch (error) {
       console.error(
         "Create agent error:",
@@ -351,109 +251,18 @@ export default function AgentsPage() {
     }
   }
 
-  function handleAgentUpdated(updatedAgent) {
-    setAgents((currentAgents) =>
-      currentAgents.map((agent) =>
-        agent._id === updatedAgent._id ? updatedAgent : agent
-      )
-    );
-    setSelectedAgent(updatedAgent);
-  }
-
-  const agentColumns = [
-    {
-      key: "agent",
-      label: "Agent",
-      render: (agent) => (
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-[#D8D5CC] bg-[#F3F0E8]">
-            <Bot className="h-4 w-4 text-[#171717]" strokeWidth={1.6} />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-[13px] font-semibold text-[#171717]">
-              {agent.name || "Unnamed Agent"}
-            </p>
-            <p className="mt-1 truncate text-[11px] text-[#6B6A64]">
-              {agent.description || "No description provided"}
-            </p>
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "status",
-      label: "Status",
-      render: (agent) => {
-        const status = getStatus(agent);
-
-        return (
-          <div className="flex items-center gap-2">
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: status.color }}
-            />
-            <span
-              className="font-mono text-[9px] uppercase tracking-[0.12em]"
-              style={{ color: status.color }}
-            >
-              {status.label}
-            </span>
-          </div>
-        );
-      },
-    },
-    {
-      key: "model",
-      label: "Model",
-      render: (agent) => (
-        <div className="flex items-center gap-2">
-          <Server className="h-3.5 w-3.5 text-[#8F8C83]" strokeWidth={1.5} />
-          <span className="font-mono text-[10px] text-[#6B6A64]">
-            {agent.model || "Not specified"}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "created",
-      label: "Created",
-      render: (agent) => (
-        <div className="flex items-center gap-2">
-          <Clock3 className="h-3.5 w-3.5 text-[#8F8C83]" strokeWidth={1.5} />
-          <span className="font-mono text-[10px] text-[#6B6A64]">
-            {formatDate(agent.createdAt)}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "actions",
-      label: "",
-      render: (agent) => (
-        <button
-          type="button"
-          onClick={() => setSelectedAgent(agent)}
-          aria-label="Open agent actions"
-          className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-transparent text-[#8F8C83] transition hover:border-[#D8D5CC] hover:bg-[#FAF9F5] hover:text-[#171717]"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-      ),
-    },
-  ];
-
   const emptyState = (
     <div className="px-6 py-16 text-center">
       <div className="mx-auto flex h-10 w-10 items-center justify-center border border-[#D8D5CC] bg-[#F3F0E8]">
         <Bot className="h-4 w-4 text-[#6B6A64]" strokeWidth={1.5} />
       </div>
       <p className="mt-4 text-[13px] font-semibold">
-        {search ? "No matching agents" : "No agents configured"}
+        {search ? "No matching agents" : "No agents yet"}
       </p>
       <p className="mx-auto mt-2 max-w-[360px] text-[11px] leading-5 text-[#6B6A64]">
         {search
           ? "Try a different search term."
-          : "Create your first agent to begin building your retrieval workflow."}
+          : "Create your first agent to get started."}
       </p>
       {!search && (
         <button
@@ -489,24 +298,12 @@ export default function AgentsPage() {
 
             <div>
 
-              <div className="mb-4 flex items-center gap-2">
-
-                <span className="h-px w-7 bg-[#E4572E]" />
-
-                <span className="font-mono text-[9px] font-medium uppercase tracking-[0.2em] text-[#6B6A64]">
-                  Agent Operations
-                </span>
-
-              </div>
-
               <h1 className="text-[38px] font-bold leading-none tracking-[-0.045em] sm:text-[46px]">
                 Agents
               </h1>
 
               <p className="mt-4 max-w-[600px] text-[14px] leading-6 text-[#6B6A64]">
-                Configure and monitor the agents
-                responsible for your retrieval
-                and operational workflows.
+                Create agents and manage their files in one place.
               </p>
 
             </div>
@@ -531,114 +328,6 @@ export default function AgentsPage() {
               </span>
 
             </button>
-
-          </div>
-
-        </section>
-
-        {/* =================================================
-            METRICS
-        ================================================== */}
-
-        <section className="grid border-b border-[#D8D5CC] sm:grid-cols-2 lg:grid-cols-4">
-
-          <div className="border-b border-[#D8D5CC] py-5 sm:border-r lg:border-b-0">
-
-            <div className="flex items-start justify-between pr-5">
-
-              <div>
-
-                <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#6B6A64]">
-                  Total Agents
-                </p>
-
-                <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.04em]">
-                  {isLoading
-                    ? "—"
-                    : agents.length}
-                </p>
-
-              </div>
-
-              <Bot
-                className="h-4 w-4 text-[#6B6A64]"
-                strokeWidth={1.6}
-              />
-
-            </div>
-
-          </div>
-
-          <div className="border-b border-[#D8D5CC] py-5 sm:pl-5 lg:border-b-0 lg:border-r">
-
-            <div className="flex items-start justify-between pr-5">
-
-              <div>
-
-                <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#6B6A64]">
-                  Active
-                </p>
-
-                <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.04em]">
-                  {isLoading
-                    ? "—"
-                    : activeAgents}
-                </p>
-
-              </div>
-
-              <span className="mt-1 h-2 w-2 rounded-full bg-[#477A5A]" />
-
-            </div>
-
-          </div>
-
-          <div className="border-b border-[#D8D5CC] py-5 lg:border-b-0 lg:border-r lg:pl-5">
-
-            <div className="flex items-start justify-between pr-5">
-
-              <div>
-
-                <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#6B6A64]">
-                  Inactive
-                </p>
-
-                <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.04em]">
-                  {isLoading
-                    ? "—"
-                    : inactiveAgents}
-                </p>
-
-              </div>
-
-              <span className="mt-1 h-2 w-2 rounded-full bg-[#B84A45]" />
-
-            </div>
-
-          </div>
-
-          <div className="py-5 lg:pl-5">
-
-            <div className="flex items-start justify-between pr-5">
-
-              <div>
-
-                <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#6B6A64]">
-                  Collection
-                </p>
-
-                <p className="mt-2 font-mono text-[12px] font-medium text-[#171717]">
-                  agents
-                </p>
-
-              </div>
-
-              <Database
-                className="h-4 w-4 text-[#6B6A64]"
-                strokeWidth={1.6}
-              />
-
-            </div>
 
           </div>
 
@@ -671,21 +360,7 @@ export default function AgentsPage() {
           </div>
         )}
 
-        <DataTable
-          columns={agentColumns}
-          data={filteredAgents}
-          getRowId={(agent, index) => agent._id || agent.id || index}
-          gridClassName="lg:grid-cols-[minmax(260px,1.6fr)_1fr_1fr_1fr_44px]"
-          isLoading={isLoading}
-          error={error}
-          searchValue={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search agents..."
-          onRefresh={() => fetchAgents(true)}
-          isRefreshing={isRefreshing}
-          emptyState={emptyState}
-          totalRecords={agents.length}
-        />
+        <AgentGrid agents={filteredAgents} isLoading={isLoading} error={error} search={search} setSearch={setSearch} onRefresh={() => fetchAgents(true)} isRefreshing={isRefreshing} emptyState={emptyState} onSelect={(agent) => router.push("/agents/" + agent._id)} />
 
       </div>
 
@@ -718,7 +393,7 @@ export default function AgentsPage() {
                   <span className="h-px w-6 bg-[#E4572E]" />
 
                   <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[#6B6A64]">
-                    Agent Registry / New
+                    NEW AGENT
                   </span>
 
                 </div>
@@ -728,9 +403,7 @@ export default function AgentsPage() {
                 </h2>
 
                 <p className="mt-2 max-w-[350px] text-[12px] leading-5 text-[#6B6A64]">
-                  Start with the essentials. You can
-                  configure retrieval, tools, prompts
-                  and advanced behavior after creation.
+                  Start with a name and description. Configure your agent after saving.
                 </p>
 
               </div>
@@ -748,35 +421,11 @@ export default function AgentsPage() {
 
             </div>
 
-            {/* Progress indicator */}
-
-            <div className="border-b border-[#D8D5CC] px-6 py-4">
-
-              <div className="flex items-center justify-between">
-
-                <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-[#6B6A64]">
-                  Initial configuration
-                </span>
-
-                <span className="font-mono text-[9px] text-[#96938A]">
-                  01 / 01
-                </span>
-
-              </div>
-
-              <div className="mt-3 h-[2px] w-full bg-[#D8D5CC]">
-
-                <div className="h-full w-1/3 bg-[#E4572E]" />
-
-              </div>
-
-            </div>
-
             {/* Form */}
 
             <form
               onSubmit={handleCreateAgent}
-              className="flex flex-1 flex-col"
+              className="flex min-h-0 flex-1 flex-col"
             >
 
               <div className="flex-1 overflow-y-auto px-6 py-6">
@@ -801,11 +450,11 @@ export default function AgentsPage() {
 
                   <label
                     htmlFor="agent-name"
-                    className="mb-2 flex items-center justify-between font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-[#6B6A64]"
+                    className="mb-2 flex items-center justify-between text-sm font-medium text-[#34332f]"
                   >
 
                     <span>
-                      Agent Name
+                      Agent name
                     </span>
 
                     <span className="text-[#E4572E]">
@@ -843,11 +492,11 @@ export default function AgentsPage() {
 
                   <label
                     htmlFor="agent-description"
-                    className="mb-2 flex items-center justify-between font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-[#6B6A64]"
+                    className="mb-2 flex items-center justify-between text-sm font-medium text-[#34332f]"
                   >
 
                     <span>
-                      Purpose
+                      Description
                     </span>
 
                     <span className="text-[#E4572E]">
@@ -863,7 +512,7 @@ export default function AgentsPage() {
                     value={agentForm.description}
                     onChange={handleAgentFormChange}
                     disabled={isCreating}
-                    placeholder="What should this agent help the user accomplish?"
+                    placeholder="What will this agent help with?"
                     className={`w-full resize-none rounded-[7px] border bg-[#FAF9F5] px-3.5 py-3 text-[13px] leading-5 text-[#171717] outline-none transition placeholder:text-[#9A9890] ${
                       formErrors.description
                         ? "border-[#B84A45]"
@@ -879,8 +528,7 @@ export default function AgentsPage() {
                       </p>
                     ) : (
                       <p className="text-[10px] text-[#8F8C83]">
-                        Keep this focused. You can refine
-                        behavior later.
+                        Describe the agent in a few words.
                       </p>
                     )}
 
@@ -889,75 +537,6 @@ export default function AgentsPage() {
                     </span>
 
                   </div>
-
-                </div>
-
-                {/* Model */}
-
-                <div className="mt-6">
-
-                  <label
-                    htmlFor="agent-model"
-                    className="mb-2 flex items-center justify-between font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-[#6B6A64]"
-                  >
-
-                    <span>
-                      Base Model
-                    </span>
-
-                    <span className="text-[#E4572E]">
-                      Required
-                    </span>
-
-                  </label>
-
-                  <div className="relative">
-
-                    <Server className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8F8C83]" />
-
-                    <select
-                      id="agent-model"
-                      name="model"
-                      value={agentForm.model}
-                      onChange={handleAgentFormChange}
-                      disabled={isCreating}
-                      className="h-11 w-full appearance-none rounded-[7px] border border-[#D8D5CC] bg-[#FAF9F5] pl-10 pr-10 text-[12px] text-[#171717] outline-none transition hover:border-[#A9A69D] focus:border-[#E4572E] focus:ring-2 focus:ring-[#E4572E]/10"
-                    >
-
-                      <option value="gpt-4.1-mini">
-                        GPT-4.1 Mini
-                      </option>
-
-                      <option value="gpt-4.1">
-                        GPT-4.1
-                      </option>
-
-                    </select>
-
-                  </div>
-
-                  {formErrors.model && (
-                    <p className="mt-1.5 text-[10px] text-[#B84A45]">
-                      {formErrors.model}
-                    </p>
-                  )}
-
-                </div>
-
-                {/* What's next */}
-
-                <div className="mt-8 border-l-2 border-[#E4572E] bg-[#F3F0E8] px-4 py-3.5">
-
-                  <p className="font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-[#171717]">
-                    After creation
-                  </p>
-
-                  <p className="mt-2 text-[11px] leading-5 text-[#6B6A64]">
-                    Configure knowledge sources, retrieval
-                    behavior, system instructions, tools,
-                    permissions and other advanced settings
-                    from the agent workspace.
-                  </p>
 
                 </div>
 
@@ -994,7 +573,7 @@ export default function AgentsPage() {
                       <>
                         <Check className="h-3.5 w-3.5" />
 
-                        Create Agent
+                        Create &amp; continue
                       </>
                     )}
 
@@ -1009,14 +588,6 @@ export default function AgentsPage() {
           </aside>
 
         </>
-      )}
-
-      {selectedAgent && (
-        <AgentDetailsModal
-          agent={selectedAgent}
-          onClose={() => setSelectedAgent(null)}
-          onAgentUpdated={handleAgentUpdated}
-        />
       )}
 
     </main>

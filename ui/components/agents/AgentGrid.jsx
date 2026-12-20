@@ -1,0 +1,16 @@
+"use client";
+import { ArrowRight, Bot, RefreshCw, Search } from "lucide-react";
+
+export default function AgentGrid({ agents, isLoading, error, search, setSearch, onRefresh, isRefreshing, emptyState, onSelect }) {
+  return <>
+    <div className="flex flex-col gap-3 border-b border-[#D8D5CC] py-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="relative w-full sm:max-w-[340px]"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8F8C83]" /><input aria-label="Search agents" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search agents..." className="h-10 w-full rounded-md border border-[#D8D5CC] bg-[#FAF9F5] pl-10 pr-3 text-sm outline-none focus:border-[#E4572E]" /></div>
+      <button type="button" onClick={onRefresh} disabled={isRefreshing} className="flex h-10 items-center justify-center gap-2 rounded-md border border-[#D8D5CC] bg-[#FAF9F5] px-4 text-xs font-medium disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} /> Refresh</button>
+    </div>
+    {isLoading ? <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading agents">{[0, 1, 2].map((i) => <div key={i} className="min-h-52 rounded-lg border border-[#D8D5CC] bg-[#FAF9F5] p-5 motion-safe:animate-pulse" aria-hidden="true"><div className="h-10 w-10 rounded-lg bg-[#E5E2DA]" /><div className="mt-4 h-4 w-2/3 rounded bg-[#E5E2DA]" /><div className="mt-3 h-3 w-5/6 rounded bg-[#E5E2DA]" /><div className="mt-7 border-t border-[#E8E5DE] pt-4"><div className="h-3 w-1/3 rounded bg-[#E5E2DA]" /></div></div>)}</div> : !error && agents.length === 0 ? <div className="content-fade-in">{emptyState}</div> : <div className="content-fade-in mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{agents.map((agent) => <button key={agent._id} type="button" onClick={() => onSelect(agent)} className="group flex min-h-52 flex-col rounded-lg border border-[#D8D5CC] bg-[#FAF9F5] p-5 text-left transition hover:-translate-y-0.5 hover:border-[#E4572E]/60 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-[#E4572E]">
+      <div className="flex w-full items-start justify-between gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#F3F0E8]"><Bot className="h-5 w-5 text-[#E4572E]" /></div><span className={"rounded-full px-2.5 py-1 text-xs capitalize " + (agent.status === "draft" ? "bg-[#E9E3D5] text-[#745522]" : "bg-[#477A5A]/10 text-[#477A5A]")}>{agent.status || "Unknown"}</span></div>
+      <h2 className="mt-4 text-base font-semibold">{agent.name || "Unnamed agent"}</h2><p className="mt-1 line-clamp-2 text-sm leading-5 text-[#6B6A64]">{agent.description || "No description provided"}</p>
+      <div className="mt-5 flex w-full items-end justify-between gap-3 border-t border-[#E8E5DE] pt-4"><div className="min-w-0"><p className="text-xs text-[#8F8C83]">Model</p><p className="mt-1 truncate text-sm font-medium">{agent.model || "Not specified"}</p></div><span className="flex shrink-0 items-center gap-1 text-xs font-medium text-[#6B6A64] group-hover:text-[#E4572E]">View details <ArrowRight className="h-4 w-4" /></span></div>
+    </button>)}</div>}
+  </>;
+}

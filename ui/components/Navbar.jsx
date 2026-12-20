@@ -7,10 +7,13 @@ import {
   Loader2,
   LayoutDashboard,
   Bot,
+  Settings,
+  MessageCircle,
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
+import Brand from "@/components/Brand";
 
-const USER_ENDPOINT = "/api/protected/me";
+const USER_ENDPOINT = "/api/auth/protected/me";
 const LOGOUT_ENDPOINT = "/api/auth/logout";
 
 export default function Navbar() {
@@ -173,10 +176,12 @@ export default function Navbar() {
     pathname === "/agents" ||
     pathname.startsWith("/agents/");
 
-  return (
-    <header className="sticky top-0 z-40 h-14 border-b border-[#D8D5CC] bg-[#F3F0E8]">
+  const isSettingsActive = pathname === "/settings" || pathname.startsWith("/settings/");
 
-      <div className="relative flex h-full items-center justify-between px-5 sm:px-7">
+  return (
+    <header className="sticky top-0 z-40 h-24 sm:h-14 border-b border-[#D8D5CC] bg-[#F3F0E8]">
+
+      <div className="relative flex h-14 items-center justify-between px-5 sm:h-full sm:px-7">
 
         {/* =================================================
             LEFT — BRAND
@@ -184,28 +189,8 @@ export default function Navbar() {
 
         <div className="flex shrink-0 items-center gap-3">
 
-          {/* Brand mark */}
-          <div className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-[#171717]">
-
-            <div className="relative h-3.5 w-3.5">
-
-              <span className="absolute left-0 top-0 h-[2px] w-3.5 bg-[#F3F0E8]" />
-
-              <span className="absolute left-0 top-[5px] h-[2px] w-2.5 bg-[#E4572E]" />
-
-              <span className="absolute left-0 top-[10px] h-[2px] w-3.5 bg-[#F3F0E8]" />
-
-            </div>
-
-          </div>
-
-          {/* Company */}
+          <Brand />
           <div className="flex items-center gap-3">
-
-            <span className="text-[14px] font-bold tracking-[-0.02em] text-[#171717]">
-              RAG Agent
-            </span>
-
             <span className="hidden h-4 w-px bg-[#D8D5CC] sm:block" />
 
             <span className="hidden font-mono text-[9px] uppercase tracking-[0.16em] text-[#6B6A64] sm:block">
@@ -221,7 +206,7 @@ export default function Navbar() {
         ================================================== */}
 
         <nav
-          className="absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center sm:flex"
+          className="absolute left-0 top-14 flex h-10 w-full items-center justify-center border-t border-[#D8D5CC] bg-[#F3F0E8] sm:left-1/2 sm:top-1/2 sm:h-auto sm:w-auto sm:-translate-x-1/2 sm:-translate-y-1/2 sm:border-0"
           aria-label="Main navigation"
         >
 
@@ -257,6 +242,10 @@ export default function Navbar() {
 
           </button>
 
+          <div className="h-4 w-px bg-[#D8D5CC]" />
+          <button type="button" onClick={() => navigateTo("/chat")} className="flex h-9 items-center gap-2 px-4 text-[11px] font-medium text-[#6B6A64] hover:text-[#171717]">
+            <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.8} /> Chat
+          </button>
           {/* Divider */}
           <div className="h-4 w-px bg-[#D8D5CC]" />
 
@@ -290,6 +279,13 @@ export default function Navbar() {
               <span className="absolute bottom-[-1px] left-3 right-3 h-[2px] bg-[#E4572E]" />
             )}
 
+          </button>
+
+          <div className="h-4 w-px bg-[#D8D5CC]" />
+          <button type="button" onClick={() => navigateTo("/settings")} className={`relative flex h-9 items-center gap-2 px-4 text-[11px] font-medium transition ${isSettingsActive ? "text-[#171717]" : "text-[#6B6A64] hover:text-[#171717]"}`}>
+            <Settings className={`h-3.5 w-3.5 ${isSettingsActive ? "text-[#E4572E]" : "text-[#8F8C83]"}`} strokeWidth={1.8} />
+            <span>Settings</span>
+            {isSettingsActive && <span className="absolute bottom-[-1px] left-3 right-3 h-[2px] bg-[#E4572E]" />}
           </button>
 
         </nav>

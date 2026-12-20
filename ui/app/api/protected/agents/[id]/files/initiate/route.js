@@ -56,6 +56,7 @@ export async function POST(request, { params }) {
     const baseFile = {
       _id: fileId,
       agentId: id,
+      chunkingStrategy: access.agent.ragConfig?.chunkingStrategy ?? "fixed",
       originalFilename: filename,
       objectKey,
       contentType: contentType || "application/octet-stream",

@@ -1,3 +1,5 @@
+import { DEFAULT_RAG_CONFIG, validateRagConfig } from "@/lib/agents/ragConfig";
+import { modelId, modelsCollection } from "@/lib/models/config";
 import { agentDas } from "@/lib/db/collectionDas/agentDas";
 
 function serializeAgent(agent) {
@@ -16,13 +18,14 @@ export async function GET(request) {
       );
     }
 
-    const agents = await agentDas.getAgents({
-      createdBy: request.headers.get("x-user-id"),
-    });
+    const userId = request.headers.get("x-user-id");
+    const agents = await agentDas.getAgents({ createdBy: userId });
+    const models = await (await modelsCollection()).find({ createdBy: userId }).toArray();
+    const names = new Map(models.map((model) => [model._id.toString(), model.name]));
 
     return Response.json({
       success: true,
-      agents: agents.map(serializeAgent),
+      agents: agents.map((agent) => serializeAgent({ ...agent, model: names.get(agent.modelConfigId) || agent.model })),
     });
   } catch (error) {
     console.error("GET /api/protected/agents error:", error);
@@ -45,20 +48,31 @@ export async function POST(request) {
       );
     }
 
-    const { name, description, model } = await request.json();
+    const { name, description, modelConfigId, ragConfig = DEFAULT_RAG_CONFIG } = await request.json();
+    const ragError = validateRagConfig(ragConfig);
+    if (ragError) return Response.json({ success: false, message: ragError }, { status: 400 });
 
-    if (!name?.trim() || !description?.trim() || !model) {
+    if (typeof name !== "string" || !name.trim() || typeof description !== "string" || !description.trim()) {
       return Response.json(
-        { success: false, message: "Name, description, and model are required." },
+        { success: false, message: "Name and description are required." },
         { status: 400 }
       );
+    }
+
+    let configuration = null;
+    if (modelConfigId != null && modelConfigId !== "") {
+      const id = typeof modelConfigId === "string" && modelId(modelConfigId);
+      configuration = id && await (await modelsCollection()).findOne({ _id: id, createdBy: userId });
+      if (!configuration) return Response.json({ success: false, message: "Select a valid model configuration." }, { status: 400 });
     }
 
     const agent = {
       name: name.trim(),
       description: description.trim(),
-      model,
-      status: "active",
+      model: configuration?.name ?? null,
+      modelConfigId: configuration?._id.toString() ?? null,
+      ragConfig: { chunkingStrategy: ragConfig.chunkingStrategy, searchMode: ragConfig.searchMode, topK: ragConfig.topK },
+      status: configuration ? "active" : "draft",
       createdAt: new Date(),
       createdBy: userId,
     };

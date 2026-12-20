@@ -1,4 +1,4 @@
-import { enqueueFile } from "@/lib/ingestion";
+import { enqueueFile, removeIngestionMessage } from "@/lib/ingestion";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
@@ -63,7 +63,13 @@ export async function POST(request, { params }) {
       // The consumer also republishes stale queued records after an outage.
       try {
         const messageId = await enqueueFile(file._id);
-        await agentFileDas.updateAgentFile({ _id: file._id, ingestionStatus: "queued" }, { messageId });
+        const assigned = await agentFileDas.updateAgentFile(
+          { _id: file._id, uploadStatus: "uploaded", ingestionStatus: "queued" }, { messageId }
+        );
+        if (!assigned.matchedCount) {
+          const current = await agentFileDas.getAgentFile({ _id: file._id });
+          if (!current || current.uploadStatus === "deleting") await removeIngestionMessage(messageId);
+        }
       } catch (error) {
         console.error("Ingestion dispatch delayed", error.message);
       }

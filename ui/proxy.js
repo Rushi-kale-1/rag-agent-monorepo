@@ -23,7 +23,7 @@ export function proxy(request) {
     }
 
     return NextResponse.redirect(
-      new URL("/login", request.url)
+      new URL(`/login?next=${encodeURIComponent(pathname)}`, request.url)
     );
   }
 
@@ -63,7 +63,7 @@ export function proxy(request) {
     }
 
     return NextResponse.redirect(
-      new URL("/login", request.url)
+      new URL(`/login?next=${encodeURIComponent(pathname)}`, request.url)
     );
   }
 }
@@ -71,7 +71,10 @@ export function proxy(request) {
 export const config = {
   matcher: [
     "/api/protected/:path*",
+    "/api/auth/protected/:path*",
     "/agents/:path*",
     "/dashboard/:path*",
+    "/settings/:path*",
+    "/chat/:path*",
   ],
 };

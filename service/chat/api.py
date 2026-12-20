@@ -1,0 +1,265 @@
+"""Authenticated Firestore chat API and resumable SSE snapshot stream."""
+import asyncio
+import json
+import os
+import time
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import jwt
+from bson import ObjectId
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from google.cloud import firestore
+from pydantic import BaseModel, Field
+
+from .engine import AgentEngine, KnowledgeBaseTool, LLMTool
+from ..logger import get_logger
+
+router = APIRouter(prefix="/chat")
+log = get_logger()
+LEASE = timedelta(minutes=5)
+
+
+def now():
+    return datetime.now(UTC)
+
+
+def identity(request: Request):
+    try:
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        user_id = jwt.decode(token, os.environ["JWT_SECRET"], algorithms=["HS256"], options={"require": ["exp"]})["userId"]
+        if not ObjectId.is_valid(user_id) or not request.app.state.mongo.rag_agent.users.find_one({"_id": ObjectId(user_id)}):
+            raise ValueError("Unknown user")
+        return user_id
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        raise HTTPException(401, "Invalid session")
+
+
+def store(request):
+    try:
+        return firestore.Client(project=os.getenv("GOOGLE_CLOUD_PROJECT") or None)
+    except Exception as error:
+        log.exception("Firestore initialization failed")
+        raise HTTPException(503, "Firestore is not configured or unavailable") from error
+
+
+def agent_for(request, user_id, agent_id):
+    if not ObjectId.is_valid(agent_id):
+        raise HTTPException(404, "Agent not found")
+    agent = request.app.state.mongo.rag_agent.agents.find_one({"_id": ObjectId(agent_id), "createdBy": user_id})
+    if not agent:
+        raise HTTPException(404, "Agent not found")
+    return agent
+
+
+def model_for(request, user_id, agent):
+    model_id = agent.get("modelConfigId")
+    model = ObjectId.is_valid(model_id) and request.app.state.mongo.rag_agent.modelConfigurations.find_one({"_id": ObjectId(model_id), "createdBy": user_id})
+    if not model:
+        raise HTTPException(409, "Configure a model for this agent first")
+    return model
+
+
+def conversation(request, db, user_id, conversation_id):
+    ref = db.collection("conversations").document(str(conversation_id))
+    data = ref.get().to_dict()
+    if not data or data["userId"] != user_id:
+        raise HTTPException(404, "Conversation not found")
+    agent = agent_for(request, user_id, data["agentId"])
+    return ref, data, agent
+
+
+def document(snapshot):
+    return {"id": snapshot.id, **snapshot.to_dict()}
+
+
+class ConversationInput(BaseModel):
+    agentId: str
+    id: UUID
+
+
+class MessageInput(BaseModel):
+    id: UUID
+    content: str = Field(min_length=1, max_length=12000)
+
+
+@router.get("/conversations")
+def conversations(request: Request, user_id=Depends(identity)):
+    db = store(request)
+    try:
+        allowed = {str(agent["_id"]) for agent in request.app.state.mongo.rag_agent.agents.find({"createdBy": user_id}, {"_id": 1})}
+        records = db.collection("conversations").where(filter=firestore.FieldFilter("userId", "==", user_id)).stream()
+        return sorted((document(record) for record in records if record.get("agentId") in allowed), key=lambda item: item["updatedAt"], reverse=True)
+    finally:
+        db.close()
+
+
+@router.post("/conversations", status_code=201)
+def create_conversation(body: ConversationInput, request: Request, user_id=Depends(identity)):
+    agent = agent_for(request, user_id, body.agentId)
+    model_for(request, user_id, agent)
+    db = store(request)
+    try:
+        ref = db.collection("conversations").document(str(body.id))
+        @firestore.transactional
+        def create(tx):
+            existing = ref.get(transaction=tx).to_dict()
+            if existing:
+                if existing["userId"] != user_id or existing["agentId"] != body.agentId:
+                    raise HTTPException(409, "Conversation ID already in use")
+                return existing
+            data = {"userId": user_id, "agentId": body.agentId, "title": "New conversation", "createdAt": now(), "updatedAt": now(), "activeMessageId": None}
+            tx.create(ref, data)
+            return data
+        return {"id": ref.id, **create(db.transaction())}
+    finally:
+        db.close()
+
+
+def claim(db, ref, message_id, content=None, retry=False):
+    messages = ref.collection("messages")
+    user_ref, answer_ref = messages.document(message_id), messages.document(message_id + "-assistant")
+    attempt = uuid4().hex
+    @firestore.transactional
+    def reserve(tx):
+        current = ref.get(transaction=tx).to_dict()
+        user = user_ref.get(transaction=tx).to_dict()
+        answer = answer_ref.get(transaction=tx).to_dict()
+        active = current.get("activeMessageId")
+        timestamp = now()
+        if retry:
+            if not user or not answer or active != answer_ref.id or answer["status"] == "completed":
+                raise HTTPException(409, "Only the latest unfinished message can be retried")
+            if answer["status"] == "streaming" and answer["updatedAt"] > timestamp - LEASE:
+                raise HTTPException(409, "Response is still generating")
+        elif user:
+            if content != user["content"]:
+                raise HTTPException(409, "Message ID already used")
+            return None
+        elif active:
+            raise HTTPException(409, "Finish or retry the previous response first")
+        else:
+            tx.create(user_ref, {"role": "user", "content": content, "status": "completed", "createdAt": timestamp, "updatedAt": timestamp, "sources": []})
+        tx.set(answer_ref, {"role": "assistant", "content": "", "status": "streaming", "sources": [], "attempt": attempt,
+                            "createdAt": answer["createdAt"] if answer else timestamp + timedelta(microseconds=1), "updatedAt": timestamp})
+        change = {"activeMessageId": answer_ref.id, "updatedAt": timestamp}
+        if current["title"] == "New conversation" and not retry:
+            change["title"] = content[:80]
+        tx.update(ref, change)
+        return attempt
+    return answer_ref.id, reserve(db.transaction())
+
+
+def generate(request, user_id, conversation_id, answer_id, attempt):
+    log.info("Chat generation started")
+    db = store(request)
+    ref = db.collection("conversations").document(conversation_id)
+    answer = ref.collection("messages").document(answer_id)
+    content, sources = "", []
+    def persist(status="streaming"):
+        @firestore.transactional
+        def update(tx):
+            current = answer.get(transaction=tx).to_dict()
+            if not current or current["attempt"] != attempt:
+                return False
+            tx.update(answer, {"content": content, "sources": sources, "status": status, "updatedAt": now()})
+            if status == "completed":
+                tx.update(ref, {"activeMessageId": None, "updatedAt": now()})
+            return True
+        return update(db.transaction())
+    try:
+        _, _, agent = conversation(request, db, user_id, conversation_id)
+        model = model_for(request, user_id, agent)
+        history = []
+        query = ref.collection("messages").order_by("createdAt", direction=firestore.Query.DESCENDING).limit(41)
+        for snapshot in reversed(list(query.stream())):
+            data = snapshot.to_dict()
+            if data["status"] == "completed":
+                history.append({"role": data["role"], "content": data["content"]})
+        engine = AgentEngine(LLMTool(model), KnowledgeBaseTool(request.app.state.mongo.rag_agent, request.app.state.embedding, request.app.state.vector_store))
+        def on_sources(items):
+            sources.extend(items)
+            if not persist():
+                raise RuntimeError("Response superseded")
+        last_write = time.monotonic()
+        for delta in engine.run(user_id, agent, history, on_sources):
+            content += delta
+            if len(content.encode()) > 500_000:
+                raise RuntimeError("Response exceeds storage limit")
+            if time.monotonic() - last_write >= 0.3:
+                if not persist():
+                    return
+                last_write = time.monotonic()
+        persist("completed")
+        log.info("Chat generation completed sources=%s", len(sources))
+    except Exception:
+        log.exception("Chat generation failed")
+        persist("failed")
+    finally:
+        db.close()
+
+
+@router.post("/conversations/{conversation_id}/messages", status_code=202)
+def send(conversation_id: UUID, body: MessageInput, request: Request, tasks: BackgroundTasks, user_id=Depends(identity)):
+    if not body.content.strip():
+        raise HTTPException(422, "Message cannot be blank")
+    db = store(request)
+    try:
+        ref, _, agent = conversation(request, db, user_id, conversation_id)
+        model_for(request, user_id, agent)
+        answer_id, attempt = claim(db, ref, str(body.id), body.content.strip())
+        if attempt:
+            tasks.add_task(generate, request, user_id, ref.id, answer_id, attempt)
+        return {"id": answer_id}
+    finally:
+        db.close()
+
+
+@router.post("/conversations/{conversation_id}/messages/{message_id}/retry", status_code=202)
+def retry(conversation_id: UUID, message_id: UUID, request: Request, tasks: BackgroundTasks, user_id=Depends(identity)):
+    db = store(request)
+    try:
+        ref, _, agent = conversation(request, db, user_id, conversation_id)
+        model_for(request, user_id, agent)
+        answer_id, attempt = claim(db, ref, str(message_id), retry=True)
+        tasks.add_task(generate, request, user_id, ref.id, answer_id, attempt)
+        return {"id": answer_id}
+    finally:
+        db.close()
+
+
+@router.get("/conversations/{conversation_id}/events")
+async def events(conversation_id: UUID, request: Request, user_id=Depends(identity)):
+    db = store(request)
+    try:
+        ref, _, _ = await asyncio.to_thread(conversation, request, db, user_id, conversation_id)
+    except Exception:
+        db.close()
+        raise
+    loop = asyncio.get_running_loop()
+    updates = asyncio.Queue(maxsize=1)
+    def enqueue(data):
+        if updates.full():
+            updates.get_nowait()
+        updates.put_nowait(data)
+    def snapshot(documents, changes, read_time):
+        loop.call_soon_threadsafe(enqueue, [document(item) for item in documents])
+    async def stream():
+        watch = None
+        try:
+            watch = ref.collection("messages").order_by("createdAt").on_snapshot(snapshot)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not await request.is_disconnected():
+                try:
+                    data = await asyncio.wait_for(updates.get(), timeout=10)
+                    yield "data: " + json.dumps(jsonable_encoder(data)) + "\n\n"
+                except asyncio.TimeoutError:
+                    yield ": heartbeat\n\n"
+                await asyncio.to_thread(conversation, request, db, user_id, conversation_id)
+        finally:
+            if watch:
+                await asyncio.to_thread(watch.unsubscribe)
+            db.close()
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
