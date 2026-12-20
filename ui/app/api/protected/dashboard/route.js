@@ -1,4 +1,6 @@
+import logger from "@/lib/logger";
 import { connectDB } from "@/lib/db/mongoDbConnection";
+import { fillUsageBuckets, usageWindow } from "@/lib/usageBuckets.mjs";
 
 export async function GET(request) {
   const userId = request.headers.get("x-user-id");
@@ -8,6 +10,12 @@ export async function GET(request) {
 
   try {
     const db = await connectDB();
+    const query = request.nextUrl.searchParams;
+    const requestedPage = Number(query.get("usagePage") || 0);
+    const usagePage = Number.isInteger(requestedPage) && requestedPage >= 0 && requestedPage <= 10000 ? requestedPage : 0;
+    const interval = ["hour", "day", "week", "month"].includes(query.get("interval")) ? query.get("interval") : "day";
+    const chartFormats = { hour: "%Y-%m-%d %H:00", day: "%Y-%m-%d", week: "%G-W%V", month: "%Y-%m" };
+    const { start: chartStart, buckets } = usageWindow(interval);
     const [agents, models] = await Promise.all([
       db.collection("agents").find(
         { createdBy: userId },
@@ -23,7 +31,7 @@ export async function GET(request) {
     const files = db.collection("agent_files");
     const uploaded = { agentId: { $in: agentIds }, uploadStatus: "uploaded" };
 
-    const [fileGroups, recentFiles] = await Promise.all([
+    const [fileGroups, usageGroups, recentUsage, usageCount, usageChart] = await Promise.all([
       files.aggregate([
         { $match: uploaded },
         {
@@ -34,9 +42,31 @@ export async function GET(request) {
           },
         },
       ]).toArray(),
-      files.find(uploaded, {
-        projection: { agentId: 1, originalFilename: 1, ingestionStatus: 1, updatedAt: 1, createdAt: 1 },
-      }).sort({ updatedAt: -1, _id: -1 }).limit(5).toArray(),
+      db.collection("model_usage").aggregate([
+        { $match: { userId } },
+        { $group: {
+          _id: { provider: "$provider", model: "$model" },
+          requests: { $sum: 1 },
+          reported: { $sum: { $cond: ["$usageAvailable", 1, 0] } },
+          inputTokens: { $sum: "$inputTokens" },
+          outputTokens: { $sum: "$outputTokens" },
+          totalTokens: { $sum: "$totalTokens" },
+        } },
+        { $sort: { totalTokens: -1, "_id.provider": 1, "_id.model": 1 } },
+      ]).toArray(),
+      db.collection("model_usage").find({ userId }, {
+        projection: { timestamp: 1, provider: 1, model: 1, stage: 1, completed: 1, usageAvailable: 1, inputTokens: 1, outputTokens: 1, totalTokens: 1 },
+      }).sort({ timestamp: -1, _id: -1 }).skip(usagePage * 10).limit(10).toArray(),
+      db.collection("model_usage").countDocuments({ userId }),
+      db.collection("model_usage").aggregate([
+        { $match: { userId, timestamp: { $gte: chartStart } } },
+        { $group: {
+          _id: { $dateToString: { format: chartFormats[interval], date: "$timestamp", timezone: "UTC" } },
+          inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" },
+          reported: { $sum: { $cond: ["$usageAvailable", 1, 0] } }, requests: { $sum: 1 },
+        } },
+        { $sort: { _id: 1 } },
+      ]).toArray(),
     ]);
 
     const agentsById = new Map(agents.map((agent) => [
@@ -78,16 +108,17 @@ export async function GET(request) {
         model: model.model,
         agentCount: modelAgentCounts.get(model._id.toString()) || 0,
       })),
-      recentDocuments: recentFiles.map((file) => ({
-        id: file._id.toString(),
-        name: file.originalFilename,
-        agentName: agentsById.get(file.agentId).name,
-        status: file.ingestionStatus,
-        updatedAt: file.updatedAt || file.createdAt,
-      })),
+      tokenUsage: {
+        models: usageGroups.map((group) => ({ provider: group._id.provider, model: group._id.model,
+          requests: group.requests, reported: group.reported, inputTokens: group.inputTokens,
+          outputTokens: group.outputTokens, totalTokens: group.totalTokens })),
+        recent: recentUsage.map((item) => ({ ...item, id: item._id, _id: undefined })),
+        totalRequests: usageCount,
+        chart: fillUsageBuckets(buckets, usageChart),
+      },
     });
   } catch (error) {
-    console.error("GET /api/protected/dashboard error:", error);
+    logger.error({ errorType: error?.name }, "GET /api/protected/dashboard error:");
     return Response.json({ message: "Unable to load the dashboard." }, { status: 500 });
   }
 }

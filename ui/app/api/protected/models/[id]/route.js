@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { encryptApiKey, modelId, modelsCollection, publicModel, validateModel } from "@/lib/models/config";
 import { agentDas } from "@/lib/db/collectionDas/agentDas";
 
@@ -18,7 +19,7 @@ export async function PATCH(request, { params }) {
     if (data.clearApiKey) update.encryptedApiKey = null;
     await collection.updateOne({ _id: id, createdBy: userId }, { $set: update });
     return Response.json({ model: publicModel({ ...existing, ...update }) });
-  } catch (error) { console.error("Update model:", error); return Response.json({ message: "Unable to save model." }, { status: 500 }); }
+  } catch (error) { logger.error({ errorType: error?.name }, "Update model:"); return Response.json({ message: "Unable to save model." }, { status: 500 }); }
 }
 
 export async function DELETE(request, { params }) {
@@ -33,5 +34,5 @@ export async function DELETE(request, { params }) {
     if (await agentDas.agentExists({ createdBy: userId, modelConfigId: id.toString() })) return Response.json({ message: "This model is used by an agent and cannot be deleted." }, { status: 409 });
     await collection.deleteOne({ _id: id, createdBy: userId });
     return Response.json({ success: true });
-  } catch (error) { console.error("Delete model:", error); return Response.json({ message: "Unable to delete model." }, { status: 500 }); }
+  } catch (error) { logger.error({ errorType: error?.name }, "Delete model:"); return Response.json({ message: "Unable to delete model." }, { status: 500 }); }
 }

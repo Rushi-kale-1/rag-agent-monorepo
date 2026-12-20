@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { userDas } from "@/lib/db/collectionDas/userDas";
 
 export async function GET(request) {
@@ -35,7 +36,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("GET /api/protected/me error:", error);
+    logger.error({ errorType: error?.name }, "GET /api/protected/me error:");
 
     return Response.json(
       {

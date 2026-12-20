@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { userDas } from "@/lib/db/collectionDas/userDas.js";
@@ -70,7 +71,7 @@ export async function POST(request) {
       }
     );
   } catch (error) {
-    console.error(error);
+    logger.error({ errorType: error?.name }, "Request failed");
 
     return Response.json(
       {

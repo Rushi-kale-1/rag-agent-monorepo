@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
@@ -68,6 +69,7 @@ export async function POST(request, { params }) {
     };
 
     await agentFileDas.createAgentFile(baseFile);
+    logger.info({ fileId: fileId.toString(), sizeBytes, multipart: isMultipart }, "Document upload initiated");
 
     if (!isMultipart) {
       const uploadUrl = await createSingleUploadUrl({
@@ -107,7 +109,7 @@ export async function POST(request, { params }) {
       },
     });
   } catch (error) {
-    console.error("POST /api/protected/agents/[id]/files/initiate error:", error);
+    logger.error({ errorType: error?.name }, "POST /api/protected/agents/[id]/files/initiate error:");
 
     return Response.json(
       { success: false, message: "Unable to prepare the file upload." },

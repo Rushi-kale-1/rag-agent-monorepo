@@ -4,6 +4,7 @@ redis==8.2.1
 pymongo==4.20.3
 boto3==1.45.5
 python-dotenv==1.2.4
+loguru==0.8.0
 fastembed==0.10.0
 pypdf==7.4.2
 python-docx==1.2.0

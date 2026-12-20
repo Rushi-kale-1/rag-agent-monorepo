@@ -22,6 +22,7 @@ import AlertDialog from "@/components/AlertDialog";
 import RagConfigFields from "@/components/agents/RagConfigFields";
 import { CHUNKING_STRATEGIES, DEFAULT_RAG_CONFIG, validateRagConfig } from "@/lib/agents/ragConfig";
 import DataTable from "@/components/DataTable";
+import TableAction from "@/components/TableAction";
 
 function formatDate(value) {
   return value
@@ -73,6 +74,7 @@ export default function AgentWorkspace({ agent, onAgentUpdated }) {
   const [isLoadingModels, setIsLoadingModels] = useState(true);
   const [notice, setNotice] = useState("");
   const [instructions, setInstructions] = useState(agent.instructions || "");
+  const [contextMessages, setContextMessages] = useState(agent.contextMessages ?? 40);
   const [ragConfig, setRagConfig] = useState({ ...DEFAULT_RAG_CONFIG, ...agent.ragConfig });
   const [isSavingRag, setIsSavingRag] = useState(false);
   const [ragSaveError, setRagSaveError] = useState("");
@@ -150,12 +152,13 @@ export default function AgentWorkspace({ agent, onAgentUpdated }) {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instructions, ...(modelConfigId && modelConfigId !== agent.modelConfigId && { modelConfigId }) }),
+        body: JSON.stringify({ instructions, contextMessages, ...(modelConfigId && modelConfigId !== agent.modelConfigId && { modelConfigId }) }),
       });
       const data = await readResponse(response);
 
       onAgentUpdated(data.agent);
       setInstructions(data.agent.instructions || "");
+      setContextMessages(data.agent.contextMessages ?? 40);
       setModelConfigId(data.agent.modelConfigId || "");
       setNotice("Agent settings saved.");
     } catch (saveError) {
@@ -372,25 +375,24 @@ export default function AgentWorkspace({ agent, onAgentUpdated }) {
       key: "actions",
       label: <span className="sr-only">Actions</span>,
       render: (file) => (
-        <div className="flex items-center justify-end gap-1">
-          <button
-            type="button"
+        <div className="flex items-center justify-end gap-2">
+          <TableAction
+            icon={Download}
             onClick={() => downloadFile(file)}
             disabled={!["uploaded", "chunking", "indexed"].includes(file.uploadStatus)}
             aria-label={`Download ${file.originalFilename}`}
-            className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-transparent text-[#6B6A64] transition hover:border-[#D8D5CC] hover:bg-[#FAF9F5] hover:text-[#171717] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Download className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+            Download
+          </TableAction>
+          <TableAction
+            icon={Trash2}
+            danger
             onClick={() => setFilePendingDeletion(file)}
             disabled={file.uploadStatus === "deleting" || (isUploading && file.uploadStatus === "uploading")}
             aria-label={`Delete ${file.originalFilename}`}
-            className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-transparent text-[#B84A45] transition hover:border-[#B84A45]/30 hover:bg-[#B84A45]/5"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+            Delete
+          </TableAction>
         </div>
       ),
     },
@@ -547,8 +549,11 @@ export default function AgentWorkspace({ agent, onAgentUpdated }) {
               </div>
               <textarea id="agent-instructions" value={instructions} onChange={(event) => setInstructions(event.target.value.slice(0, 12000))} disabled={isSaving} rows={9}
                 placeholder="Tell this agent how to respond." className="mt-2 w-full resize-y rounded-md border border-[#D8D5CC] bg-[#FAF9F5] px-3.5 py-3 text-sm leading-6 outline-none focus:border-[#E4572E]" />
-              <button type="button" onClick={saveInstructions} disabled={isSaving || isSavingRag || (modelConfigId !== (agent.modelConfigId || "") && isLoadingModels)} className={saveClass}>
-                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save model &amp; instructions
+              <label htmlFor="context-messages" className="mt-6 block text-sm font-medium">Previous messages for context</label>
+              <p className="mt-1 text-xs leading-5 text-[#6B6A64]">Include 0–40 previous user and assistant messages from this chat. The current question is always included.</p>
+              <input id="context-messages" type="number" min="0" max="40" step="1" value={contextMessages} onChange={(event) => setContextMessages(event.target.value === "" ? "" : Number(event.target.value))} disabled={isSaving} className="mt-2 h-11 w-28 rounded-md border border-[#D8D5CC] bg-[#FAF9F5] px-3 text-sm outline-none focus:border-[#E4572E]" />
+              <button type="button" onClick={saveInstructions} disabled={isSaving || isSavingRag || !Number.isInteger(contextMessages) || contextMessages < 0 || contextMessages > 40 || (modelConfigId !== (agent.modelConfigId || "") && isLoadingModels)} className={saveClass}>
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save model settings
               </button>
             </div>
           )}

@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,6 +41,15 @@ class ServiceLoggerTests(unittest.TestCase):
             text = manager.path.read_text()
             self.assertIn("ValueError", text)
             self.assertNotIn("sensitive detail", text)
+
+    def test_worker_activity_is_visible_in_service_terminal(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stderr(StringIO()) as terminal:
+            manager = ServiceLogger()
+            manager.start(directory)
+            get_logger().info("worker received document")
+            self.assertIn("worker received document", terminal.getvalue())
+            manager.stop()
+            self.assertEqual(len(manager.logger.handlers), 0)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { enqueueFile, removeIngestionMessage } from "@/lib/ingestion";
 import { ObjectId } from "mongodb";
 
@@ -63,6 +64,7 @@ export async function POST(request, { params }) {
       // The consumer also republishes stale queued records after an outage.
       try {
         const messageId = await enqueueFile(file._id);
+        logger.info({ fileId: file._id.toString(), messageId }, "Document queued for ingestion");
         const assigned = await agentFileDas.updateAgentFile(
           { _id: file._id, uploadStatus: "uploaded", ingestionStatus: "queued" }, { messageId }
         );
@@ -71,12 +73,12 @@ export async function POST(request, { params }) {
           if (!current || current.uploadStatus === "deleting") await removeIngestionMessage(messageId);
         }
       } catch (error) {
-        console.error("Ingestion dispatch delayed", error.message);
+        logger.error({ errorType: error?.name }, "Ingestion dispatch delayed");
       }
     }
     return Response.json({ success: true }, { status: 202 });
   } catch (error) {
-    console.error("POST /api/protected/agents/[id]/files/complete error:", error);
+    logger.error({ errorType: error?.name }, "POST /api/protected/agents/[id]/files/complete error:");
 
     return Response.json(
       { success: false, message: "Unable to complete the file upload." },

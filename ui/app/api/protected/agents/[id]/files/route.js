@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
 import { agentFileDas } from "@/lib/db/collectionDas/agentFileDas";
 
@@ -28,7 +29,7 @@ export async function GET(request, { params }) {
       files: files.map(serializeFile),
     });
   } catch (error) {
-    console.error("GET /api/protected/agents/[id]/files error:", error);
+    logger.error({ errorType: error?.name }, "GET /api/protected/agents/[id]/files error:");
 
     return Response.json(
       { success: false, message: "Unable to load agent files." },

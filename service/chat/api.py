@@ -20,6 +20,7 @@ from ..logger import get_logger
 router = APIRouter(prefix="/chat")
 log = get_logger()
 LEASE = timedelta(minutes=5)
+CHAT_PAGE_USERS = 100
 
 
 def now():
@@ -65,7 +66,7 @@ def model_for(request, user_id, agent):
 def conversation(request, db, user_id, conversation_id):
     ref = db.collection("conversations").document(str(conversation_id))
     data = ref.get().to_dict()
-    if not data or data["userId"] != user_id:
+    if not data or data["userId"] != user_id or data.get("deleting"):
         raise HTTPException(404, "Conversation not found")
     agent = agent_for(request, user_id, data["agentId"])
     return ref, data, agent
@@ -73,6 +74,32 @@ def conversation(request, db, user_id, conversation_id):
 
 def document(snapshot):
     return {"id": snapshot.id, **snapshot.to_dict()}
+
+
+def message_page(documents):
+    """Take up to 100 complete turns, regardless of snapshot callback order."""
+    documents = sorted(documents, key=lambda item: (item.get("createdAt"), item.id), reverse=True)
+    selected = []
+    users = 0
+    for snapshot in documents:
+        selected.append(snapshot)
+        if snapshot.get("role") == "user":
+            users += 1
+            if users == CHAT_PAGE_USERS:
+                break
+    return {"messages": [document(item) for item in reversed(selected)],
+            "hasOlder": len(documents) > len(selected),
+            "oldestId": next((item.id for item in reversed(selected) if item.get("role") == "user"), None)}
+
+
+def model_history(messages, context_messages):
+    if type(context_messages) is not int or not 0 <= context_messages <= 40:
+        context_messages = 40
+    completed = [{"role": item["role"], "content": item["content"]} for item in messages
+                 if item.get("status") == "completed" and item.get("role") in ("user", "assistant")]
+    if not completed or completed[-1]["role"] != "user":
+        raise RuntimeError("Current user message unavailable")
+    return completed[-(context_messages + 1):]
 
 
 class ConversationInput(BaseModel):
@@ -107,6 +134,8 @@ def create_conversation(body: ConversationInput, request: Request, user_id=Depen
         def create(tx):
             existing = ref.get(transaction=tx).to_dict()
             if existing:
+                if existing.get("deleting"):
+                    raise HTTPException(409, "Conversation deletion in progress")
                 if existing["userId"] != user_id or existing["agentId"] != body.agentId:
                     raise HTTPException(409, "Conversation ID already in use")
                 return existing
@@ -125,6 +154,8 @@ def claim(db, ref, message_id, content=None, retry=False):
     @firestore.transactional
     def reserve(tx):
         current = ref.get(transaction=tx).to_dict()
+        if not current or current.get("deleting"):
+            raise HTTPException(404, "Conversation not found")
         user = user_ref.get(transaction=tx).to_dict()
         answer = answer_ref.get(transaction=tx).to_dict()
         active = current.get("activeMessageId")
@@ -153,7 +184,7 @@ def claim(db, ref, message_id, content=None, retry=False):
 
 
 def generate(request, user_id, conversation_id, answer_id, attempt):
-    log.info("Chat generation started")
+    log.info("Chat generation started conversation_id=%s message_id=%s", conversation_id, answer_id)
     db = store(request)
     ref = db.collection("conversations").document(conversation_id)
     answer = ref.collection("messages").document(answer_id)
@@ -161,24 +192,37 @@ def generate(request, user_id, conversation_id, answer_id, attempt):
     def persist(status="streaming"):
         @firestore.transactional
         def update(tx):
+            parent = ref.get(transaction=tx).to_dict()
             current = answer.get(transaction=tx).to_dict()
-            if not current or current["attempt"] != attempt:
+            if not parent or parent.get("deleting") or not current or current["attempt"] != attempt:
                 return False
             tx.update(answer, {"content": content, "sources": sources, "status": status, "updatedAt": now()})
             if status == "completed":
                 tx.update(ref, {"activeMessageId": None, "updatedAt": now()})
             return True
-        return update(db.transaction())
+        saved = update(db.transaction())
+        if saved:
+            log.info("Chat Firestore response saved conversation_id=%s message_id=%s status=%s chars=%s sources=%s",
+                     conversation_id, answer_id, status, len(content), len(sources))
+        else:
+            log.info("Chat generation superseded conversation_id=%s message_id=%s", conversation_id, answer_id)
+        return saved
     try:
         _, _, agent = conversation(request, db, user_id, conversation_id)
         model = model_for(request, user_id, agent)
-        history = []
-        query = ref.collection("messages").order_by("createdAt", direction=firestore.Query.DESCENDING).limit(41)
-        for snapshot in reversed(list(query.stream())):
-            data = snapshot.to_dict()
-            if data["status"] == "completed":
-                history.append({"role": data["role"], "content": data["content"]})
-        engine = AgentEngine(LLMTool(model), KnowledgeBaseTool(request.app.state.mongo.rag_agent, request.app.state.embedding, request.app.state.vector_store))
+        query = ref.collection("messages").order_by("createdAt", direction=firestore.Query.DESCENDING).limit(42)
+        history = model_history([snapshot.to_dict() for snapshot in reversed(list(query.stream()))], agent.get("contextMessages", 40))
+        def record_usage(stage, usage, completed):
+            request.app.state.mongo.rag_agent.model_usage.update_one(
+                {"_id": f"{attempt}:{stage}"},
+                {"$setOnInsert": {"userId": user_id, "agentId": str(agent["_id"]),
+                                  "conversationId": conversation_id, "messageId": answer_id,
+                                  "provider": model.get("provider"), "model": model.get("model"),
+                                  "stage": stage, "timestamp": now(), "completed": completed,
+                                  "usageAvailable": usage is not None, **(usage or {})}},
+                upsert=True,
+            )
+        engine = AgentEngine(LLMTool(model, on_usage=record_usage), KnowledgeBaseTool(request.app.state.mongo.rag_agent, request.app.state.embedding, request.app.state.vector_store), trace_id=answer_id)
         def on_sources(items):
             sources.extend(items)
             if not persist():
@@ -192,11 +236,40 @@ def generate(request, user_id, conversation_id, answer_id, attempt):
                 if not persist():
                     return
                 last_write = time.monotonic()
-        persist("completed")
-        log.info("Chat generation completed sources=%s", len(sources))
+        if not persist("completed"):
+            return
+        log.info("Chat generation completed conversation_id=%s message_id=%s sources=%s", conversation_id, answer_id, len(sources))
     except Exception:
-        log.exception("Chat generation failed")
+        log.exception("Chat generation failed conversation_id=%s message_id=%s", conversation_id, answer_id)
         persist("failed")
+    finally:
+        db.close()
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: UUID, request: Request, user_id=Depends(identity)):
+    db = store(request)
+    try:
+        ref = db.collection("conversations").document(str(conversation_id))
+        @firestore.transactional
+        def mark_deleting(tx):
+            data = ref.get(transaction=tx).to_dict()
+            if not data or data.get("userId") != user_id:
+                raise HTTPException(404, "Conversation not found")
+            tx.update(ref, {"deleting": True})
+        mark_deleting(db.transaction())
+        # Firestore does not delete subcollections with their parent.
+        while True:
+            messages = list(ref.collection("messages").limit(400).stream())
+            if not messages:
+                break
+            batch = db.batch()
+            for message in messages:
+                batch.delete(message.reference)
+            batch.commit()
+        ref.delete()
+        log.info("Chat conversation deleted conversation_id=%s", ref.id)
+        return {"deleted": True}
     finally:
         db.close()
 
@@ -210,9 +283,24 @@ def send(conversation_id: UUID, body: MessageInput, request: Request, tasks: Bac
         ref, _, agent = conversation(request, db, user_id, conversation_id)
         model_for(request, user_id, agent)
         answer_id, attempt = claim(db, ref, str(body.id), body.content.strip())
+        log.info("Chat turn reserved conversation_id=%s message_id=%s generation_started=%s", ref.id, answer_id, bool(attempt))
         if attempt:
             tasks.add_task(generate, request, user_id, ref.id, answer_id, attempt)
         return {"id": answer_id}
+    finally:
+        db.close()
+
+
+@router.get("/conversations/{conversation_id}/messages")
+def get_messages(conversation_id: UUID, request: Request, before: UUID, user_id=Depends(identity)):
+    db = store(request)
+    try:
+        ref, _, _ = conversation(request, db, user_id, conversation_id)
+        cursor = ref.collection("messages").document(str(before)).get()
+        if not cursor.exists or cursor.get("role") != "user":
+            raise HTTPException(404, "Message cursor not found")
+        query = ref.collection("messages").order_by("createdAt", direction=firestore.Query.DESCENDING)
+        return message_page(list(query.start_after(cursor).limit(CHAT_PAGE_USERS * 2 + 1).stream()))
     finally:
         db.close()
 
@@ -224,6 +312,7 @@ def retry(conversation_id: UUID, message_id: UUID, request: Request, tasks: Back
         ref, _, agent = conversation(request, db, user_id, conversation_id)
         model_for(request, user_id, agent)
         answer_id, attempt = claim(db, ref, str(message_id), retry=True)
+        log.info("Chat turn retried conversation_id=%s message_id=%s", ref.id, answer_id)
         tasks.add_task(generate, request, user_id, ref.id, answer_id, attempt)
         return {"id": answer_id}
     finally:
@@ -245,15 +334,17 @@ async def events(conversation_id: UUID, request: Request, user_id=Depends(identi
             updates.get_nowait()
         updates.put_nowait(data)
     def snapshot(documents, changes, read_time):
-        loop.call_soon_threadsafe(enqueue, [document(item) for item in documents])
+        loop.call_soon_threadsafe(enqueue, message_page(documents))
     async def stream():
         watch = None
         try:
-            watch = ref.collection("messages").order_by("createdAt").on_snapshot(snapshot)
+            watch = ref.collection("messages").order_by("createdAt", direction=firestore.Query.DESCENDING).limit(CHAT_PAGE_USERS * 2 + 1).on_snapshot(snapshot)
+            log.info("Chat snapshot stream connected conversation_id=%s", ref.id)
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not await request.is_disconnected():
                 try:
                     data = await asyncio.wait_for(updates.get(), timeout=10)
+                    log.info("Chat snapshot sent conversation_id=%s messages=%s", ref.id, len(data["messages"]))
                     yield "data: " + json.dumps(jsonable_encoder(data)) + "\n\n"
                 except asyncio.TimeoutError:
                     yield ": heartbeat\n\n"
@@ -261,5 +352,6 @@ async def events(conversation_id: UUID, request: Request, user_id=Depends(identi
         finally:
             if watch:
                 await asyncio.to_thread(watch.unsubscribe)
+                log.info("Chat snapshot stream disconnected conversation_id=%s", ref.id)
             db.close()
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})

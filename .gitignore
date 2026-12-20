@@ -5,4 +5,7 @@
 __pycache__/
 .venv/
 .envpy/
+.pnpm-store/
 service/logs/
+service/node_modules/
+ui/logs/

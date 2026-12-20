@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { NextResponse } from "next/server";
 
 export async function POST() {
@@ -17,7 +18,7 @@ export async function POST() {
 
     return response;
   } catch (error) {
-    console.error("Logout error:", error);
+    logger.error({ errorType: error?.name }, "Logout error:");
 
     return NextResponse.json(
       {
