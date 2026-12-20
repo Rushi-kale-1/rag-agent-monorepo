@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .engine import AgentEngine, KnowledgeBaseTool, LLMTool
 from ..logger import get_logger
+from ..prompt import CHAT_TITLE_INSTRUCTIONS
 
 router = APIRouter(prefix="/chat")
 log = get_logger()
@@ -112,6 +113,10 @@ class MessageInput(BaseModel):
     content: str = Field(min_length=1, max_length=12000)
 
 
+class RenameInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
 @router.get("/conversations")
 def conversations(request: Request, user_id=Depends(identity)):
     db = store(request)
@@ -176,11 +181,44 @@ def claim(db, ref, message_id, content=None, retry=False):
         tx.set(answer_ref, {"role": "assistant", "content": "", "status": "streaming", "sources": [], "attempt": attempt,
                             "createdAt": answer["createdAt"] if answer else timestamp + timedelta(microseconds=1), "updatedAt": timestamp})
         change = {"activeMessageId": answer_ref.id, "updatedAt": timestamp}
-        if current["title"] == "New conversation" and not retry:
+        if current["title"] == "New conversation" and current.get("titleSource") != "user" and not retry:
             change["title"] = content[:80]
         tx.update(ref, change)
         return attempt
     return answer_ref.id, reserve(db.transaction())
+
+
+def generate_chat_title(db, ref, answer_id, llm):
+    """Attempt a title once, after the second assistant response completes."""
+    snapshots = list(ref.collection("messages").order_by("createdAt").limit(4).stream())
+    if len(snapshots) != 4 or snapshots[-1].id != answer_id:
+        return
+    messages = [item.to_dict() for item in snapshots]
+    if [item.get("role") for item in messages] != ["user", "assistant", "user", "assistant"] or any(item.get("status") != "completed" for item in messages):
+        return
+
+    @firestore.transactional
+    def reserve(tx):
+        current = ref.get(transaction=tx).to_dict()
+        if not current or current.get("deleting") or current.get("titleSource") == "user" or current.get("titleAutoAttempted"):
+            return False
+        tx.update(ref, {"titleAutoAttempted": True})
+        return True
+    if not reserve(db.transaction()):
+        return
+    transcript = "\n".join(f'{item["role"]}: {item["content"][:800]}' for item in messages)
+    prompt = [{"role": "system", "content": CHAT_TITLE_INSTRUCTIONS},
+              {"role": "user", "content": transcript}]
+    title = " ".join("".join(llm.execute(prompt, stream=False, timeout=(10, 20))).split()).strip('"\'`')[:80].strip()
+    if not title:
+        return
+
+    @firestore.transactional
+    def save(tx):
+        current = ref.get(transaction=tx).to_dict()
+        if current and not current.get("deleting") and current.get("titleSource") != "user":
+            tx.update(ref, {"title": title, "titleSource": "auto"})
+    save(db.transaction())
 
 
 def generate(request, user_id, conversation_id, answer_id, attempt):
@@ -239,9 +277,34 @@ def generate(request, user_id, conversation_id, answer_id, attempt):
         if not persist("completed"):
             return
         log.info("Chat generation completed conversation_id=%s message_id=%s sources=%s", conversation_id, answer_id, len(sources))
+        try:
+            title_llm = LLMTool(model, on_usage=lambda _stage, usage, completed: record_usage("title", usage, completed))
+            generate_chat_title(db, ref, answer_id, title_llm)
+        except Exception:
+            log.exception("Chat title generation failed conversation_id=%s", conversation_id)
     except Exception:
         log.exception("Chat generation failed conversation_id=%s message_id=%s", conversation_id, answer_id)
         persist("failed")
+    finally:
+        db.close()
+
+
+@router.patch("/conversations/{conversation_id}")
+def rename_conversation(conversation_id: UUID, body: RenameInput, request: Request, user_id=Depends(identity)):
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(422, "Title cannot be blank")
+    db = store(request)
+    try:
+        ref, _, _ = conversation(request, db, user_id, conversation_id)
+        @firestore.transactional
+        def rename(tx):
+            current = ref.get(transaction=tx).to_dict()
+            if not current or current.get("deleting") or current.get("userId") != user_id:
+                raise HTTPException(404, "Conversation not found")
+            tx.update(ref, {"title": title, "titleSource": "user"})
+        rename(db.transaction())
+        return {"title": title}
     finally:
         db.close()
 
@@ -325,33 +388,53 @@ async def events(conversation_id: UUID, request: Request, user_id=Depends(identi
     try:
         ref, _, _ = await asyncio.to_thread(conversation, request, db, user_id, conversation_id)
     except Exception:
-        db.close()
+        await asyncio.to_thread(db.close)
         raise
     loop = asyncio.get_running_loop()
     updates = asyncio.Queue(maxsize=1)
     def enqueue(data):
         if updates.full():
-            updates.get_nowait()
+            previous = updates.get_nowait()
+            previous.update(data)
+            data = previous
         updates.put_nowait(data)
     def snapshot(documents, changes, read_time):
         loop.call_soon_threadsafe(enqueue, message_page(documents))
+    def conversation_snapshot(documents, changes, read_time):
+        if documents and documents[0].exists:
+            title = documents[0].to_dict().get("title")
+            if isinstance(title, str):
+                loop.call_soon_threadsafe(enqueue, {"title": title})
     async def stream():
         watch = None
+        title_watch = None
         try:
             watch = ref.collection("messages").order_by("createdAt", direction=firestore.Query.DESCENDING).limit(CHAT_PAGE_USERS * 2 + 1).on_snapshot(snapshot)
+            title_watch = ref.on_snapshot(conversation_snapshot)
             log.info("Chat snapshot stream connected conversation_id=%s", ref.id)
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not await request.is_disconnected():
                 try:
                     data = await asyncio.wait_for(updates.get(), timeout=10)
-                    log.info("Chat snapshot sent conversation_id=%s messages=%s", ref.id, len(data["messages"]))
+                    if "messages" in data:
+                        log.info("Chat snapshot sent conversation_id=%s messages=%s", ref.id, len(data["messages"]))
                     yield "data: " + json.dumps(jsonable_encoder(data)) + "\n\n"
                 except asyncio.TimeoutError:
                     yield ": heartbeat\n\n"
                 await asyncio.to_thread(conversation, request, db, user_id, conversation_id)
         finally:
-            if watch:
-                await asyncio.to_thread(watch.unsubscribe)
-                log.info("Chat snapshot stream disconnected conversation_id=%s", ref.id)
-            db.close()
+            def close_watch():
+                try:
+                    try:
+                        if watch:
+                            watch.unsubscribe()
+                    finally:
+                        if title_watch:
+                            title_watch.unsubscribe()
+                    log.info("Chat snapshot stream disconnected conversation_id=%s", ref.id)
+                finally:
+                    db.close()
+            # Firestore shutdown can block on its watch thread. Keep it off the
+            # event loop, and let it finish even if the browser disconnects.
+            await asyncio.shield(asyncio.to_thread(close_watch))
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})

@@ -11,6 +11,7 @@ import {
   FileText,
   Menu,
   MessageCircle,
+  Pencil,
   Plus,
   RotateCw,
   Trash2,
@@ -45,6 +46,24 @@ function ThinkingIndicator() {
   );
 }
 
+function ChatSkeleton() {
+  return (
+    <div role="status" aria-label="Loading conversation" className="space-y-8 motion-safe:animate-pulse">
+      <div className="flex justify-end"><div className="h-12 w-36 rounded-2xl bg-[#E8E4DA]" /></div>
+      <div className="flex items-start gap-3">
+        <div className="h-9 w-9 shrink-0 rounded-xl bg-[#E9E3F0]" />
+        <div className="w-full max-w-md space-y-3 pt-1"><div className="h-3 w-20 rounded bg-[#E8E4DA]" /><div className="h-3 w-full rounded bg-[#E8E4DA]" /><div className="h-3 w-3/4 rounded bg-[#E8E4DA]" /></div>
+      </div>
+      <div className="flex justify-end"><div className="h-12 w-48 rounded-2xl bg-[#E8E4DA]" /></div>
+      <div className="flex items-start gap-3">
+        <div className="h-9 w-9 shrink-0 rounded-xl bg-[#E9E3F0]" />
+        <div className="w-full max-w-sm space-y-3 pt-1"><div className="h-3 w-20 rounded bg-[#E8E4DA]" /><div className="h-3 w-full rounded bg-[#E8E4DA]" /><div className="h-3 w-2/3 rounded bg-[#E8E4DA]" /></div>
+      </div>
+      <span className="sr-only">Loading conversation…</span>
+    </div>
+  );
+}
+
 async function api(url, body, method) {
   const response = await fetch(
     url,
@@ -53,7 +72,7 @@ async function api(url, body, method) {
       : body === undefined
       ? { cache: "no-store" }
       : {
-          method: "POST",
+          method: method || "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
@@ -87,12 +106,14 @@ export default function ChatWorkspace() {
   const [clock, setClock] = useState(() => Date.now());
   const [pending, setPending] = useState(null);
   const [deleting, setDeleting] = useState("");
+  const [renaming, setRenaming] = useState("");
   const [pageCursors, setPageCursors] = useState([]);
   const [hasOlder, setHasOlder] = useState(false);
   const [oldestId, setOldestId] = useState(null);
   const [pageLoading, setPageLoading] = useState(false);
   const before = pageCursors.at(-1);
   const viewingOlder = pageCursors.length > 0;
+  const loadingMessages = loading || pageLoading || (Boolean(selected) && !connected && !messages.length && !viewingOlder);
   const end = useRef(null);
   const agent = agents.find((item) => item._id === agentId);
   const last = messages.at(-1);
@@ -161,11 +182,16 @@ export default function ChatWorkspace() {
       stream.onmessage = (event) => {
         if (disposed) return;
         const page = JSON.parse(event.data);
-        setMessages(page.messages);
-        setHasOlder(page.hasOlder);
-        setOldestId(page.oldestId);
-        setPageLoading(false);
-        setConnected(true);
+        if (typeof page.title === "string") {
+          setConversations((items) => items.map((item) => item.id === selected ? { ...item, title: page.title } : item));
+        }
+        if (Array.isArray(page.messages)) {
+          setMessages(page.messages);
+          setHasOlder(page.hasOlder);
+          setOldestId(page.oldestId);
+          setPageLoading(false);
+          setConnected(true);
+        }
         setClock(Date.now());
       };
       stream.onerror = async () => {
@@ -346,6 +372,26 @@ export default function ChatWorkspace() {
     }
   }
 
+  async function renameChat(conversation) {
+    const input = window.prompt("Rename conversation (up to 80 characters)", conversation.title);
+    if (input === null) return;
+    const title = input.trim();
+    if (!title || title.length > 80) {
+      setError("Enter a title between 1 and 80 characters.");
+      return;
+    }
+    setRenaming(conversation.id);
+    setError("");
+    try {
+      const result = await api(`${base}/${conversation.id}`, { title }, "PATCH");
+      setConversations((items) => items.map((item) => item.id === conversation.id ? { ...item, title: result.title } : item));
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setRenaming("");
+    }
+  }
+
   async function download(source) {
     try {
       const result = await api(
@@ -402,7 +448,9 @@ export default function ChatWorkspace() {
         </div>
         <div className="mt-2 flex-1 overflow-y-auto px-3">
           {loading && (
-            <p className="p-3 text-sm text-[#77736A]">Loading history…</p>
+            <div role="status" aria-label="Loading conversations" className="space-y-3 p-3 motion-safe:animate-pulse">
+              {[0, 1, 2].map((item) => <div key={item} className="h-12 rounded-lg bg-[#E8E4DA]" />)}
+            </div>
           )}
           {!loading && !conversations.length && (
             <p className="p-3 text-sm text-[#77736A]">No conversations yet.</p>
@@ -433,8 +481,18 @@ export default function ChatWorkspace() {
               </button>
               <button
                 type="button"
+                onClick={() => renameChat(item)}
+                disabled={Boolean(deleting) || Boolean(renaming) || item.deleting}
+                aria-label={`Rename ${item.title}`}
+                title="Rename chat"
+                className="rounded-md p-2 text-[#77736A] hover:bg-[#DCD6CA] hover:text-[#171717] disabled:opacity-50"
+              >
+                <Pencil size={16} />
+              </button>
+              <button
+                type="button"
                 onClick={() => deleteChat(item)}
-                disabled={sending || Boolean(deleting)}
+                disabled={sending || Boolean(deleting) || Boolean(renaming)}
                 aria-label={`Delete ${item.title}`}
                 title="Delete chat"
                 className="mr-2 rounded-md p-2 text-[#77736A] hover:bg-[#DCD6CA] hover:text-[#A54839] disabled:opacity-50"
@@ -504,15 +562,13 @@ export default function ChatWorkspace() {
           )}
         </header>
         <div className="flex-1 overflow-y-auto px-4 sm:px-8">
-          {!messages.length && (
+          {!loadingMessages && !messages.length && (
             <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center py-16 text-center">
               <div className="mb-5 grid h-16 w-16 place-items-center rounded-2xl border border-[#D8D5CC] bg-white text-[#716584]">
                 <Bot size={32} />
               </div>
               <h1 className="text-3xl font-semibold tracking-tight">
-                {selected && !connected
-                  ? "Loading conversation…"
-                  : agent
+                {agent
                     ? `Talk to ${agent.name}`
                     : "Your agents, in conversation"}
               </h1>
@@ -534,11 +590,11 @@ export default function ChatWorkspace() {
             {selected && (hasOlder || viewingOlder) && (
               <nav aria-label="Chat history pages" className="flex items-center justify-between gap-3 text-xs text-[#6B6A64]">
                 <button type="button" disabled={!hasOlder || !oldestId || pageLoading || sending} onClick={() => { setPageLoading(true); setPageCursors((items) => [...items, oldestId]); }} className="rounded-md border border-[#D8D5CC] px-3 py-2 font-semibold hover:bg-[#E8E4DA] disabled:opacity-40">Older messages</button>
-                <span>{pageLoading ? "Loading…" : viewingOlder ? "Earlier messages" : "Latest messages"}</span>
+                <span>{viewingOlder ? "Earlier messages" : "Latest messages"}</span>
                 <button type="button" disabled={!viewingOlder || pageLoading || sending} onClick={() => { setPageLoading(true); setPageCursors((items) => items.slice(0, -1)); }} className="rounded-md border border-[#D8D5CC] px-3 py-2 font-semibold hover:bg-[#E8E4DA] disabled:opacity-40">Newer messages</button>
               </nav>
             )}
-            {messages.map((message) => (
+            {loadingMessages ? <ChatSkeleton /> : messages.map((message) => (
               <article
                 key={message.id}
                 className={

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { fillUsageBuckets, usageWindow } from "./usageBuckets.mjs";
+import { fillUsageBuckets, usageWindow } from "../lib/usageBuckets.mjs";
 
 test("weekly buckets use ISO week years around New Year", () => {
   const { buckets } = usageWindow("week", new Date("2021-01-03T12:00:00Z"));

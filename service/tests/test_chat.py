@@ -1,7 +1,9 @@
 import unittest
 import json
+import asyncio
+import threading
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import jwt
 from fastapi import FastAPI, HTTPException
@@ -10,8 +12,8 @@ import mongomock
 
 from bson import ObjectId
 
-from .chat.engine import AgentEngine, LLMTool
-from .chat.api import delete_conversation, get_messages, message_page, model_history, router
+from service.chat.engine import AgentEngine, LLMTool
+from service.chat.api import RenameInput, delete_conversation, events, generate_chat_title, get_messages, message_page, model_history, rename_conversation, router
 
 
 class WorkflowTests(unittest.TestCase):
@@ -183,7 +185,114 @@ class ToolStreamTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"]["tool_choice"], "auto")
 
 
+class ChatStreamTests(unittest.IsolatedAsyncioTestCase):
+    @patch("service.chat.api.conversation")
+    @patch("service.chat.api.store")
+    async def test_message_and_title_snapshots_are_both_delivered(self, store, conversation):
+        ref = Mock()
+        conversation.return_value = (ref, {}, {})
+        query = ref.collection.return_value.order_by.return_value.limit.return_value
+        def subscribe_messages(callback):
+            callback([], [], None)
+            return Mock()
+        def subscribe_title(callback):
+            snapshot = Mock()
+            snapshot.exists = True
+            snapshot.to_dict.return_value = {"title": "Refund policy"}
+            callback([snapshot], [], None)
+            return Mock()
+        query.on_snapshot.side_effect = subscribe_messages
+        ref.on_snapshot.side_effect = subscribe_title
+        request = Mock()
+        request.is_disconnected = AsyncMock(return_value=False)
+        response = await events("conversation", request, "owner")
+        iterator = response.body_iterator
+        payload = json.loads((await anext(iterator)).removeprefix("data: ").strip())
+        self.assertEqual(payload["messages"], [])
+        self.assertEqual(payload["title"], "Refund policy")
+        await iterator.aclose()
+
+    @patch("service.chat.api.conversation")
+    @patch("service.chat.api.store")
+    async def test_disconnect_does_not_block_event_loop_on_firestore_close(self, store, conversation):
+        db = store.return_value
+        ref = Mock()
+        conversation.return_value = (ref, {}, {})
+        query = ref.collection.return_value.order_by.return_value.limit.return_value
+        watch = Mock()
+        def subscribe(callback):
+            callback([], [], None)
+            return watch
+        query.on_snapshot.side_effect = subscribe
+        closing, release = threading.Event(), threading.Event()
+        def slow_close():
+            closing.set()
+            release.wait(2)
+        db.close.side_effect = slow_close
+        request = Mock()
+        request.is_disconnected = AsyncMock(return_value=False)
+        response = await events("conversation", request, "owner")
+        iterator = response.body_iterator
+        await anext(iterator)
+        task = asyncio.create_task(iterator.aclose())
+        try:
+            self.assertTrue(await asyncio.to_thread(closing.wait, 1))
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=2)
+        watch.unsubscribe.assert_called_once()
+
+
 class ChatAccessTests(unittest.TestCase):
+    @patch("service.chat.api.firestore.transactional", side_effect=lambda fn: fn)
+    def test_title_generated_after_second_answer_only_once(self, transactional):
+        db, ref, llm = Mock(), Mock(), Mock()
+        snapshots = []
+        for identifier, role in [("u1", "user"), ("a1", "assistant"), ("u2", "user"), ("a2", "assistant")]:
+            item = Mock()
+            item.id = identifier
+            item.to_dict.return_value = {"role": role, "status": "completed", "content": identifier}
+            snapshots.append(item)
+        ref.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = snapshots
+        ref.get.return_value.to_dict.side_effect = [{"title": "Hi"}, {"title": "Hi", "titleAutoAttempted": True}]
+        llm.execute.return_value = iter(['"Refund Policy"'])
+        generate_chat_title(db, ref, "a2", llm)
+        updates = db.transaction.return_value.update.call_args_list
+        self.assertEqual(updates[0].args[1], {"titleAutoAttempted": True})
+        self.assertEqual(updates[1].args[1], {"title": "Refund Policy", "titleSource": "auto"})
+
+        ref.get.return_value.to_dict.side_effect = None
+        ref.get.return_value.to_dict.return_value = {"titleAutoAttempted": True}
+        llm.execute.reset_mock()
+        generate_chat_title(db, ref, "a2", llm)
+        llm.execute.assert_not_called()
+
+    @patch("service.chat.api.firestore.transactional", side_effect=lambda fn: fn)
+    def test_manual_rename_wins_during_title_generation(self, transactional):
+        db, ref, llm = Mock(), Mock(), Mock()
+        snapshots = []
+        for identifier, role in [("u1", "user"), ("a1", "assistant"), ("u2", "user"), ("a2", "assistant")]:
+            item = Mock()
+            item.id = identifier
+            item.to_dict.return_value = {"role": role, "status": "completed", "content": identifier}
+            snapshots.append(item)
+        ref.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = snapshots
+        ref.get.return_value.to_dict.side_effect = [{"title": "Hi"}, {"title": "My title", "titleSource": "user"}]
+        llm.execute.return_value = iter(["Generated title"])
+        generate_chat_title(db, ref, "a2", llm)
+        self.assertEqual(db.transaction.return_value.update.call_count, 1)
+
+    @patch("service.chat.api.firestore.transactional", side_effect=lambda fn: fn)
+    @patch("service.chat.api.conversation")
+    @patch("service.chat.api.store")
+    def test_rename_saves_user_owned_title(self, store, conversation, transactional):
+        db, ref = store.return_value, Mock()
+        conversation.return_value = (ref, {}, {})
+        ref.get.return_value.to_dict.return_value = {"userId": "owner"}
+        self.assertEqual(rename_conversation("id", RenameInput(title="  My chat  "), Mock(), "owner"), {"title": "My chat"})
+        db.transaction.return_value.update.assert_called_once_with(ref, {"title": "My chat", "titleSource": "user"})
+
     @patch("service.chat.api.conversation")
     @patch("service.chat.api.store")
     def test_older_messages_use_owned_conversation_cursor(self, store, conversation):

@@ -22,7 +22,7 @@ async function forward(request, { params }) {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: request.method === "POST" ? await request.text() : undefined,
+      body: ["POST", "PATCH"].includes(request.method) ? await request.text() : undefined,
       cache: "no-store",
       signal: request.signal,
     });
@@ -44,4 +44,4 @@ async function forward(request, { params }) {
   }
 }
 
-export { forward as GET, forward as POST, forward as DELETE };
+export { forward as GET, forward as POST, forward as PATCH, forward as DELETE };

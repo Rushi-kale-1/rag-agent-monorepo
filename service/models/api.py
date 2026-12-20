@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..chat.api import identity
 from ..chat.engine import LLMTool
 from ..logger import get_logger
+from ..prompt import MODEL_CONNECTION_TEST_MESSAGE
 
 router = APIRouter(prefix="/models")
 log = get_logger()
@@ -33,7 +34,7 @@ def test_model_connection(configuration, api_key=None):
     log.info("Model connection test started provider=%s custom_endpoint=%s", provider, bool(configuration.get("baseUrl")))
     try:
         llm = LLMTool(configuration, api_key=api_key)
-        answer = list(llm.execute([{"role": "user", "content": "Reply with OK."}], stream=False, timeout=(10, 20)))
+        answer = list(llm.execute([{"role": "user", "content": MODEL_CONNECTION_TEST_MESSAGE}], stream=False, timeout=(10, 20)))
         if not answer or not isinstance(answer[0], str):
             raise ValueError("Invalid model response")
     except requests.Timeout as error:

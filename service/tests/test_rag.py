@@ -4,9 +4,9 @@ from unittest.mock import MagicMock, Mock
 import mongomock
 import numpy as np
 
-from .embeddings.strategy import FastEmbedEmbeddingStrategy
-from .rag import chunks, index, retrieve
-from .vector_stores.strategy import MongoVectorStoreStrategy
+from service.embeddings.strategy import FastEmbedEmbeddingStrategy
+from service.rag import chunks, index, retrieve
+from service.vector_stores.strategy import MongoVectorStoreStrategy
 
 
 class RetrievalTests(unittest.TestCase):
@@ -94,8 +94,8 @@ class EmbeddingStrategyTests(unittest.TestCase):
     def test_factory_and_gemini_retrieval_format(self):
         from unittest.mock import patch
 
-        from .embeddings.factory import EmbeddingFactory
-        from .embeddings.strategy import GeminiEmbeddingStrategy
+        from service.embeddings.factory import EmbeddingFactory
+        from service.embeddings.strategy import GeminiEmbeddingStrategy
 
         settings = {
             "EMBEDDING_PROVIDER": "gemini",
@@ -130,8 +130,8 @@ class EmbeddingStrategyTests(unittest.TestCase):
     def test_ollama_factory_batch_query_and_dimension_validation(self):
         from unittest.mock import patch
 
-        from .embeddings.factory import EmbeddingFactory
-        from .embeddings.strategy import OllamaEmbeddingStrategy
+        from service.embeddings.factory import EmbeddingFactory
+        from service.embeddings.strategy import OllamaEmbeddingStrategy
 
         settings = {
             "EMBEDDING_PROVIDER": "ollama",
@@ -165,8 +165,8 @@ class EmbeddingStrategyTests(unittest.TestCase):
     def test_fastembed_factory_uses_native_dimension(self):
         from unittest.mock import patch
 
-        from .embeddings.factory import EmbeddingFactory
-        from .embeddings.strategy import FastEmbedEmbeddingStrategy
+        from service.embeddings.factory import EmbeddingFactory
+        from service.embeddings.strategy import FastEmbedEmbeddingStrategy
 
         settings = {
             "EMBEDDING_PROVIDER": "fastembed",
@@ -200,8 +200,8 @@ class QdrantPipelineTests(unittest.TestCase):
 
         from qdrant_client import QdrantClient
 
-        from .parsers.factory import TextParsingFactory
-        from .vector_stores.strategy import QdrantVectorStoreStrategy
+        from service.parsers.factory import TextParsingFactory
+        from service.vector_stores.strategy import QdrantVectorStoreStrategy
 
         class SparseModel:
             def embed(self, texts):
@@ -264,7 +264,7 @@ class QdrantPipelineTests(unittest.TestCase):
 class DeletionTests(unittest.TestCase):
     def test_deletion_consumer_handles_and_acknowledges_stream_message(self):
         from unittest.mock import patch
-        from .main import consume_deletions, DELETION_STREAM, DELETION_GROUP
+        from service.main import consume_deletions, DELETION_STREAM, DELETION_GROUP
 
         queue, files, storage, vector_store, model, stop = (MagicMock() for _ in range(6))
         stop.is_set.side_effect = [False, False, True, True]
@@ -282,7 +282,7 @@ class DeletionTests(unittest.TestCase):
         from datetime import UTC, datetime
         from unittest.mock import patch
 
-        from .main import delete_documents, STREAM, GROUP
+        from service.main import delete_documents, STREAM, GROUP
 
         db = mongomock.MongoClient().rag_agent
         files = db.agent_files
@@ -319,7 +319,7 @@ class DeletionTests(unittest.TestCase):
         from datetime import UTC, datetime
         from unittest.mock import patch
 
-        from .main import delete_documents
+        from service.main import delete_documents
 
         db = mongomock.MongoClient().rag_agent
         files = db.agent_files
