@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
@@ -49,12 +50,13 @@ export async function DELETE(request, { params }) {
     // MongoDB retains the request if Redis is unavailable; the service republishes it.
     try {
       await enqueueDeletion(file._id);
+      logger.info({ fileId: file._id.toString() }, "Document queued for deletion");
     } catch (error) {
-      console.error("Deletion dispatch delayed", error.message);
+      logger.error({ errorType: error?.name }, "Deletion dispatch delayed");
     }
     return Response.json({ success: true, status: "deleting" }, { status: 202 });
   } catch (error) {
-    console.error("DELETE /api/protected/agents/[id]/files/[fileId] error:", error);
+    logger.error({ errorType: error?.name }, "DELETE /api/protected/agents/[id]/files/[fileId] error:");
     return Response.json({ success: false, message: "Unable to delete the file." }, { status: 500 });
   }
 }

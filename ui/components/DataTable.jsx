@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2, RefreshCw, Search } from "lucide-react";
+import { useState } from "react";
 
 /**
  * Shared operational table for record lists.
@@ -23,8 +24,18 @@ export default function DataTable({
   recordLabel = "records",
   totalRecords = data.length,
   skeletonRows = 4,
+  pageSize = 10,
+  page: controlledPage,
+  onPageChange,
+  serverPagination = false,
 }) {
   const showToolbar = onSearchChange || onRefresh || toolbarAction;
+  const [localPage, setLocalPage] = useState(0);
+  const totalItems = serverPagination ? totalRecords : data.length;
+  const pageCount = Math.max(1, Math.ceil(totalItems / pageSize));
+  const page = Math.min(controlledPage ?? localPage, pageCount - 1);
+  const displayed = serverPagination ? data : data.slice(page * pageSize, (page + 1) * pageSize);
+  const changePage = onPageChange || setLocalPage;
 
   return (
     <>
@@ -36,7 +47,7 @@ export default function DataTable({
               <input
                 type="search"
                 value={searchValue}
-                onChange={(event) => onSearchChange(event.target.value)}
+                onChange={(event) => { setLocalPage(0); onSearchChange(event.target.value); }}
                 placeholder={searchPlaceholder}
                 aria-label={searchPlaceholder}
                 className="h-9 w-full rounded-[6px] border border-[#D8D5CC] bg-[#FAF9F5] pl-9 pr-3 text-[12px] text-[#171717] outline-none transition placeholder:text-[#9A9890] hover:border-[#A9A69D] focus:border-[#E4572E] focus:ring-2 focus:ring-[#E4572E]/10"
@@ -86,7 +97,7 @@ export default function DataTable({
                 ))}
               </tr>
             ))}
-            {!isLoading && data.map((record, index) => (
+            {!isLoading && displayed.map((record, index) => (
               <tr key={getRowId(record, index)} className="transition hover:bg-[#F3F0E8]">
                 {columns.map((column) => (
                   <td key={column.key} className={`px-5 py-5 align-middle ${column.className || ""}`}>
@@ -103,10 +114,15 @@ export default function DataTable({
         {isLoading && <span className="sr-only" role="status">Loading {recordLabel}</span>}
       </section>
 
-      <div className="flex items-center justify-end border-b border-[#D8D5CC] py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8D5CC] py-3">
         <span className="font-mono text-[8px] uppercase tracking-[0.14em] text-[#96938A]">
-          {data.length} / {totalRecords} {recordLabel}
+          {totalItems ? page * pageSize + 1 : 0}–{Math.min((page + 1) * pageSize, totalItems)} of {totalItems} {recordLabel}{!serverPagination && totalRecords !== data.length ? ` (${totalRecords} total)` : ""}
         </span>
+        {pageCount > 1 && <div className="flex items-center gap-3 text-xs text-[#6B6A64]">
+          <button type="button" onClick={() => changePage(page - 1)} disabled={page === 0 || isLoading} className="rounded border border-[#D8D5CC] px-3 py-1.5 disabled:opacity-40">Previous</button>
+          <span>Page {page + 1} of {pageCount}</span>
+          <button type="button" onClick={() => changePage(page + 1)} disabled={page + 1 >= pageCount || isLoading} className="rounded border border-[#D8D5CC] px-3 py-1.5 disabled:opacity-40">Next</button>
+        </div>}
       </div>
     </>
   );

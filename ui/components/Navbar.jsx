@@ -189,7 +189,7 @@ export default function Navbar() {
 
         <div className="flex shrink-0 items-center gap-3">
 
-          <Brand />
+          <Brand href="/agents" />
           <div className="flex items-center gap-3">
             <span className="hidden h-4 w-px bg-[#D8D5CC] sm:block" />
 

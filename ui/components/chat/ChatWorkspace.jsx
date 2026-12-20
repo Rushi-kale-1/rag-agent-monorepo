@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
   ArrowUp,
@@ -11,6 +13,7 @@ import {
   MessageCircle,
   Plus,
   RotateCw,
+  Trash2,
   X,
   LogOut,
 } from "lucide-react";
@@ -18,10 +21,36 @@ import Brand from "@/components/Brand";
 
 const base = "/api/protected/chat/conversations";
 
-async function api(url, body) {
+function MessageText({ content }) {
+  return (
+    <div className="break-words text-[15px] leading-7 [&_p]:whitespace-pre-wrap [&_p:not(:first-child)]:mt-3 [&_h1]:mt-4 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_h4]:mt-3 [&_h4]:font-semibold [&_h5]:mt-3 [&_h5]:font-semibold [&_h6]:mt-3 [&_h6]:font-semibold [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_li_p]:mt-0 [&_a]:break-all [&_a]:text-[#66537e] [&_a]:underline [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-[#A99FC5] [&_blockquote]:pl-4 [&_blockquote]:text-[#6B6A64] [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[#28252E] [&_pre]:p-4 [&_pre]:text-sm [&_pre]:leading-6 [&_pre]:text-white [&_code]:rounded [&_code]:bg-[#E8E4DA] [&_code]:px-1 [&_code]:text-sm [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_hr]:my-4 [&_hr]:border-[#D8D5CC] [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#D8D5CC] [&_th]:bg-[#F3F0E8] [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_td]:border [&_td]:border-[#D8D5CC] [&_td]:px-3 [&_td]:py-2">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{ table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div> }}
+      >
+        {content}
+      </Markdown>
+    </div>
+  );
+}
+
+function ThinkingIndicator() {
+  return (
+    <p role="status" aria-label="Agent is thinking" className="flex items-center gap-1 text-[15px] leading-7 text-[#77736A]">
+      <span>Thinking</span>
+      <span aria-hidden="true" className="inline-flex items-center gap-1 pl-0.5">
+        {[0, 1, 2].map((dot) => <span key={dot} className="h-1 w-1 rounded-full bg-[#716584] motion-safe:animate-bounce" style={{ animationDelay: `${dot * 150}ms` }} />)}
+      </span>
+    </p>
+  );
+}
+
+async function api(url, body, method) {
   const response = await fetch(
     url,
-    body === undefined
+    method === "DELETE"
+      ? { method: "DELETE" }
+      : body === undefined
       ? { cache: "no-store" }
       : {
           method: "POST",
@@ -57,6 +86,13 @@ export default function ChatWorkspace() {
   const [sidebar, setSidebar] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
   const [pending, setPending] = useState(null);
+  const [deleting, setDeleting] = useState("");
+  const [pageCursors, setPageCursors] = useState([]);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [oldestId, setOldestId] = useState(null);
+  const [pageLoading, setPageLoading] = useState(false);
+  const before = pageCursors.at(-1);
+  const viewingOlder = pageCursors.length > 0;
   const end = useRef(null);
   const agent = agents.find((item) => item._id === agentId);
   const last = messages.at(-1);
@@ -81,8 +117,15 @@ export default function ChatWorkspace() {
               "",
           );
         } else setError(available.reason.message);
-        if (history.status === "fulfilled") setConversations(history.value);
-        else setError(history.reason.message);
+        if (history.status === "fulfilled") {
+          setConversations(history.value);
+          const saved = sessionStorage.getItem("selectedChatId");
+          const conversation = history.value.find((item) => item.id === saved && !item.deleting);
+          if (conversation) {
+            setSelected(conversation.id);
+            setAgentId(conversation.agentId);
+          } else if (saved) sessionStorage.removeItem("selectedChatId");
+        } else setError(history.reason.message);
         setLoading(false);
       },
     );
@@ -95,12 +138,33 @@ export default function ChatWorkspace() {
     let disposed = false;
     let stream;
     let timer;
+    if (before) {
+      api(`${base}/${selected}/messages?before=${encodeURIComponent(before)}`)
+        .then((page) => {
+          if (disposed) return;
+          setMessages(page.messages);
+          setHasOlder(page.hasOlder);
+          setOldestId(page.oldestId);
+          setPageLoading(false);
+        })
+        .catch((failure) => {
+          if (!disposed) {
+            setError(failure.message);
+            setPageLoading(false);
+          }
+        });
+      return () => { disposed = true; };
+    }
     function connect() {
       if (disposed) return;
       stream = new EventSource(`${base}/${selected}/events`);
       stream.onmessage = (event) => {
         if (disposed) return;
-        setMessages(JSON.parse(event.data));
+        const page = JSON.parse(event.data);
+        setMessages(page.messages);
+        setHasOlder(page.hasOlder);
+        setOldestId(page.oldestId);
+        setPageLoading(false);
         setConnected(true);
         setClock(Date.now());
       };
@@ -128,7 +192,7 @@ export default function ChatWorkspace() {
       clearTimeout(timer);
       stream?.close();
     };
-  }, [selected]);
+  }, [selected, before]);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -140,6 +204,11 @@ export default function ChatWorkspace() {
       return;
     }
     setPending(null);
+    setPageCursors([]);
+    setHasOlder(false);
+    setOldestId(null);
+    setPageLoading(false);
+    sessionStorage.setItem("selectedChatId", conversation.id);
     setSelected(conversation.id);
     setAgentId(conversation.agentId);
     setMessages([]);
@@ -151,6 +220,11 @@ export default function ChatWorkspace() {
 
   function newChat() {
     setPending(null);
+    setPageCursors([]);
+    setHasOlder(false);
+    setOldestId(null);
+    setPageLoading(false);
+    sessionStorage.removeItem("selectedChatId");
     setSelected("");
     setMessages([]);
     setConnected(false);
@@ -165,6 +239,10 @@ export default function ChatWorkspace() {
     if (
       !content ||
       sending ||
+      deleting ||
+      loading ||
+      viewingOlder ||
+      pageLoading ||
       unfinished ||
       (selected && !connected && !pending) ||
       !agent?.modelConfigId
@@ -193,6 +271,7 @@ export default function ChatWorkspace() {
           agentId,
         });
         setSelected(conversation.id);
+        sessionStorage.setItem("selectedChatId", conversation.id);
       }
       await api(`${base}/${operation.conversationId}/messages`, {
         id: operation.id,
@@ -205,7 +284,7 @@ export default function ChatWorkspace() {
         previous.some((item) => item.id === operation.id)
           ? previous
           : [
-              ...previous,
+              ...(previous.filter((item) => item.role === "user").length >= 100 ? previous.slice(2) : previous),
               { id: operation.id, role: "user", content, status: "completed" },
               {
                 id: `${operation.id}-assistant`,
@@ -252,6 +331,21 @@ export default function ChatWorkspace() {
     }
   }
 
+  async function deleteChat(conversation) {
+    if (!window.confirm(`Delete "${conversation.title}" and all its messages?`)) return;
+    setDeleting(conversation.id);
+    setError("");
+    try {
+      await api(`${base}/${conversation.id}`, undefined, "DELETE");
+      setConversations((previous) => previous.filter((item) => item.id !== conversation.id));
+      if (selected === conversation.id) newChat();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setDeleting("");
+    }
+  }
+
   async function download(source) {
     try {
       const result = await api(
@@ -285,7 +379,7 @@ export default function ChatWorkspace() {
         className={`${sidebar ? "translate-x-0" : "-translate-x-full"} fixed z-30 flex h-full w-72 shrink-0 flex-col border-r border-[#D8D5CC] bg-[#F3F0E8] transition-transform md:static md:translate-x-0`}
       >
         <div className="flex items-center justify-between px-5 py-5">
-          <Brand />
+          <Brand href="/agents" />
           <button
             className="md:hidden"
             onClick={() => setSidebar(false)}
@@ -297,7 +391,7 @@ export default function ChatWorkspace() {
         <div className="px-4">
           <button
             onClick={newChat}
-            disabled={sending}
+            disabled={sending || Boolean(deleting)}
             className="flex w-full items-center justify-between rounded-lg bg-[#171717] px-4 py-3 text-sm font-semibold text-white hover:bg-[#343434] disabled:opacity-50"
           >
             New chat <Plus size={17} />
@@ -314,13 +408,16 @@ export default function ChatWorkspace() {
             <p className="p-3 text-sm text-[#77736A]">No conversations yet.</p>
           )}
           {conversations.map((item) => (
-            <button
+            <div
               key={item.id}
-              onClick={() => open(item)}
-              disabled={sending}
-              aria-current={selected === item.id ? "page" : undefined}
-              className={`mb-1 flex w-full min-w-0 items-start gap-3 rounded-lg px-3 py-3 text-left hover:bg-[#E8E4DA] ${selected === item.id ? "bg-[#E8E4DA]" : ""}`}
+              className={`mb-1 flex w-full min-w-0 items-center rounded-lg hover:bg-[#E8E4DA] ${selected === item.id ? "bg-[#E8E4DA]" : ""}`}
             >
+              <button
+                onClick={() => open(item)}
+                disabled={sending || Boolean(deleting) || item.deleting}
+                aria-current={selected === item.id ? "page" : undefined}
+                className="flex min-w-0 flex-1 items-start gap-3 px-3 py-3 text-left disabled:opacity-60"
+              >
               <MessageCircle
                 size={16}
                 className="mt-0.5 shrink-0 text-[#77736A]"
@@ -330,10 +427,21 @@ export default function ChatWorkspace() {
                   {item.title}
                 </span>
                 <span className="block truncate text-xs text-[#77736A]">
-                  {agents.find((a) => a._id === item.agentId)?.name || "Agent"}
+                  {item.deleting ? "Deletion incomplete" : agents.find((a) => a._id === item.agentId)?.name || "Agent"}
                 </span>
               </span>
-            </button>
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteChat(item)}
+                disabled={sending || Boolean(deleting)}
+                aria-label={`Delete ${item.title}`}
+                title="Delete chat"
+                className="mr-2 rounded-md p-2 text-[#77736A] hover:bg-[#DCD6CA] hover:text-[#A54839] disabled:opacity-50"
+              >
+                <Trash2 size={16} />
+              </button>
+            </div>
           ))}
         </div>
         <div className="space-y-1 border-t border-[#D8D5CC] p-4 text-sm">
@@ -386,7 +494,7 @@ export default function ChatWorkspace() {
               </select>
             </div>
           </div>
-          {selected && (
+          {selected && !viewingOlder && (
             <span className="shrink-0 text-xs text-[#77736A]">
               <span
                 className={`mr-1 inline-block h-2 w-2 rounded-full ${connected ? "bg-[#477A5A]" : "bg-[#B9904F]"}`}
@@ -423,6 +531,13 @@ export default function ChatWorkspace() {
             </div>
           )}
           <div className="mx-auto max-w-3xl space-y-8 py-8">
+            {selected && (hasOlder || viewingOlder) && (
+              <nav aria-label="Chat history pages" className="flex items-center justify-between gap-3 text-xs text-[#6B6A64]">
+                <button type="button" disabled={!hasOlder || !oldestId || pageLoading || sending} onClick={() => { setPageLoading(true); setPageCursors((items) => [...items, oldestId]); }} className="rounded-md border border-[#D8D5CC] px-3 py-2 font-semibold hover:bg-[#E8E4DA] disabled:opacity-40">Older messages</button>
+                <span>{pageLoading ? "Loading…" : viewingOlder ? "Earlier messages" : "Latest messages"}</span>
+                <button type="button" disabled={!viewingOlder || pageLoading || sending} onClick={() => { setPageLoading(true); setPageCursors((items) => items.slice(0, -1)); }} className="rounded-md border border-[#D8D5CC] px-3 py-2 font-semibold hover:bg-[#E8E4DA] disabled:opacity-40">Newer messages</button>
+              </nav>
+            )}
             {messages.map((message) => (
               <article
                 key={message.id}
@@ -449,19 +564,17 @@ export default function ChatWorkspace() {
                       {agent?.name || "Agent"}
                     </div>
                   )}
-                  <div className="whitespace-pre-wrap break-words text-[15px] leading-7">
-                    {message.content ||
-                      (message.status === "streaming" ? "Thinking…" : "")}
-                    {message.status === "streaming" && message.content && (
-                      <span className="ml-1 inline-block h-4 w-1 animate-pulse bg-[#716584]" />
-                    )}
-                  </div>
+                  {message.content ? <MessageText content={message.content} /> :
+                    message.status === "streaming" && <ThinkingIndicator />}
+                  {message.status === "streaming" && message.content && (
+                    <span aria-label="Generating response" className="ml-1 inline-block h-4 w-1 animate-pulse bg-[#716584]" />
+                  )}
                   {message.sources?.length > 0 && (
-                    <div className="mt-4">
-                      <p className="mb-2 text-xs font-semibold text-[#77736A]">
-                        Sources
-                      </p>
-                      <div className="space-y-2">
+                    <details className="mt-4">
+                      <summary className="cursor-pointer text-xs font-semibold text-[#77736A]">
+                        Sources ({message.sources.length})
+                      </summary>
+                      <div className="mt-2 space-y-2">
                         {message.sources.map((source) => (
                           <details
                             key={source.number}
@@ -484,10 +597,10 @@ export default function ChatWorkspace() {
                           </details>
                         ))}
                       </div>
-                    </div>
+                    </details>
                   )}
                   {message.id === last?.id &&
-                    (message.status === "failed" || expired) && (
+                    !viewingOlder && (message.status === "failed" || expired) && (
                       <div className="mt-3 flex items-center gap-3 text-sm text-[#A54839]">
                         <span>Response interrupted.</span>
                         <button
@@ -532,6 +645,10 @@ export default function ChatWorkspace() {
                 maxLength={12000}
                 disabled={
                   sending ||
+                  Boolean(deleting) ||
+                  loading ||
+                  viewingOlder ||
+                  pageLoading ||
                   unfinished ||
                   (Boolean(selected) && !connected && !pending) ||
                   !agent?.modelConfigId
@@ -552,6 +669,10 @@ export default function ChatWorkspace() {
                 aria-label="Send message"
                 disabled={
                   sending ||
+                  Boolean(deleting) ||
+                  loading ||
+                  viewingOlder ||
+                  pageLoading ||
                   unfinished ||
                   (Boolean(selected) && !connected && !pending) ||
                   !draft.trim() ||

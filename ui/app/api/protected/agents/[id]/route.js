@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { modelId, modelsCollection } from "@/lib/models/config";
 import { validateRagConfig } from "@/lib/agents/ragConfig";
 import { getOwnedAgent, serializeAgent } from "@/lib/agents/agentAccess";
@@ -13,7 +14,7 @@ export async function GET(request, { params }) {
     const configuration = configurationId && await (await modelsCollection()).findOne({ _id: configurationId, createdBy: access.userId });
     return Response.json({ success: true, agent: serializeAgent({ ...agent, model: configuration?.name ?? agent.model }) });
   } catch (error) {
-    console.error("GET /api/protected/agents/[id] error:", error);
+    logger.error({ errorType: error?.name }, "GET /api/protected/agents/[id] error:");
     return Response.json({ success: false, message: "Unable to load agent." }, { status: 500 });
   }
 }
@@ -30,7 +31,11 @@ export async function PATCH(request, { params }) {
       );
     }
 
-    const { instructions, ragConfig, modelConfigId } = await request.json();
+    const { instructions, ragConfig, modelConfigId, contextMessages } = await request.json();
+
+    if (contextMessages !== undefined && (!Number.isInteger(contextMessages) || contextMessages < 0 || contextMessages > 40)) {
+      return Response.json({ success: false, message: "Previous messages must be an integer from 0 to 40." }, { status: 400 });
+    }
 
     if (instructions !== undefined && (typeof instructions !== "string" || instructions.length > 12000)) {
       return Response.json(
@@ -43,6 +48,7 @@ export async function PATCH(request, { params }) {
     }
 
     const update = { updatedAt: new Date() };
+    if (contextMessages !== undefined) update.contextMessages = contextMessages;
     if (instructions !== undefined) update.instructions = instructions.trim();
     if (ragConfig !== undefined) {
       const error = validateRagConfig(ragConfig);
@@ -57,7 +63,7 @@ export async function PATCH(request, { params }) {
       update.model = configuration.name;
       if (access.agent.status === "draft") update.status = "active";
     }
-    if (instructions === undefined && ragConfig === undefined && modelConfigId === undefined) {
+    if (instructions === undefined && ragConfig === undefined && modelConfigId === undefined && contextMessages === undefined) {
       return Response.json({ success: false, message: "Provide agent settings to update." }, { status: 400 });
     }
 
@@ -68,7 +74,7 @@ export async function PATCH(request, { params }) {
       agent: serializeAgent({ ...access.agent, ...update }),
     });
   } catch (error) {
-    console.error("PATCH /api/protected/agents/[id] error:", error);
+    logger.error({ errorType: error?.name }, "PATCH /api/protected/agents/[id] error:");
 
     return Response.json(
       { success: false, message: "Unable to save agent settings." },

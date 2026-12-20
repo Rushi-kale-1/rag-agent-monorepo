@@ -18,6 +18,7 @@ from pymongo import MongoClient
 from redis import Redis, ResponseError
 
 from .chat.api import router as chat_router
+from .models.api import router as models_router
 from .embeddings.factory import EmbeddingFactory
 from .rag import index
 from .parsers.factory import TextParsingFactory
@@ -492,6 +493,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(chat_router)
+app.include_router(models_router)
 
 
 @app.middleware("http")

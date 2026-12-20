@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { encryptApiKey, modelsCollection, publicModel, validateModel } from "@/lib/models/config";
 
 export async function GET(request) {
@@ -6,7 +7,7 @@ export async function GET(request) {
   try {
     const models = await (await modelsCollection()).find({ createdBy: userId }).sort({ createdAt: -1 }).toArray();
     return Response.json({ models: models.map(publicModel) });
-  } catch (error) { console.error("List models:", error); return Response.json({ message: "Unable to load models." }, { status: 500 }); }
+  } catch (error) { logger.error({ errorType: error?.name }, "List models:"); return Response.json({ message: "Unable to load models." }, { status: 500 }); }
 }
 
 export async function POST(request) {
@@ -23,5 +24,5 @@ export async function POST(request) {
     const model = { name: data.name.trim(), provider: data.provider, model: data.model.trim(), baseUrl: (data.baseUrl || "").trim(), encryptedApiKey, createdBy: userId, createdAt: new Date() };
     const result = await (await modelsCollection()).insertOne(model);
     return Response.json({ model: publicModel({ ...model, _id: result.insertedId }) }, { status: 201 });
-  } catch (error) { console.error("Create model:", error); return Response.json({ message: "Unable to save model." }, { status: 500 }); }
+  } catch (error) { logger.error({ errorType: error?.name }, "Create model:"); return Response.json({ message: "Unable to save model." }, { status: 500 }); }
 }

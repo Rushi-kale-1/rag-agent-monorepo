@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import DataTable from "@/components/DataTable";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   AlertCircle, ArrowUpRight, Bot, Database, FileText, Layers, RefreshCw, Server,
 } from "lucide-react";
 
 const number = new Intl.NumberFormat();
-const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 const panel = "rounded-lg border border-[#D8D5CC] bg-[#FAF9F5]";
 const documentStatuses = [
   { key: "indexed", label: "Indexed", color: "#477A5A" },
@@ -147,67 +148,97 @@ function AgentCoverage({ agents, agentCount }) {
   );
 }
 
-function RecentDocuments({ documents }) {
+function UsageTooltip({ active, payload }) {
+  const item = payload?.[0]?.payload;
+  if (!active || !item) return null;
   return (
-    <section className={panel}>
-      <PanelHeader title="Recent documents" description="Latest updates to your uploaded files">
-        <SectionLink href="/agents">View agents</SectionLink>
-      </PanelHeader>
-      {documents.length === 0 ? (
-        <EmptyState icon={FileText}>Your uploaded documents will appear here.</EmptyState>
-      ) : (
-        <ul className="divide-y divide-[#E8E5DE] px-5">
-          {documents.map((document) => {
-            const key = document.status === "completed" ? "indexed" : document.status;
-            const status = documentStatuses.find((item) => item.key === key) || documentStatuses[4];
-            return (
-              <li key={document.id} className="flex items-center justify-between gap-3 py-3.5">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#F3F0E8] text-[#8F8C83]">
-                    <FileText className="h-4 w-4" strokeWidth={1.7} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold" title={document.name}>{document.name}</p>
-                    <p className="mt-1 truncate text-[11px] text-[#6B6A64]">{document.agentName}{document.updatedAt && ` · ${date.format(new Date(document.updatedAt))}`}</p>
-                  </div>
-                </div>
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[#6B6A64]">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: status.color }} />{status.label}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
+    <div className="rounded-lg border border-[#D8D5CC] bg-white px-3 py-2 text-xs shadow-sm">
+      <p className="font-semibold">{item.period} UTC</p>
+      <p className="mt-1 text-[#716584]">Input: {item.inputTokens === null ? "Unavailable" : number.format(item.inputTokens)}</p>
+      <p className="text-[#A56D26]">Output: {item.outputTokens === null ? "Unavailable" : number.format(item.outputTokens)}</p>
+      <p className="mt-1 text-[#6B6A64]">{item.reported} of {item.requests} requests reported</p>
+    </div>
   );
 }
 
-function ModelAllocation({ models }) {
+function UsageChart({ data, interval }) {
+  const formatTick = (value) => interval === "hour" ? value.slice(5) : interval === "day" ? value.slice(5) : value;
+  return (
+    <div className="mt-4 h-72 w-full" role="img" aria-label="Line chart of recorded input and output tokens over time in UTC. Missing usage is shown as a gap.">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={data} margin={{ top: 8, right: 20, bottom: 10, left: 5 }}>
+          <CartesianGrid vertical={false} stroke="#E8E5DE" strokeDasharray="3 3" />
+          <XAxis dataKey="period" tickFormatter={formatTick} tick={{ fontSize: 10, fill: "#6B6A64" }} minTickGap={30} tickLine={false} axisLine={{ stroke: "#D8D5CC" }} />
+          <YAxis allowDecimals={false} tickFormatter={(value) => Intl.NumberFormat(undefined, { notation: "compact" }).format(value)} tick={{ fontSize: 10, fill: "#6B6A64" }} tickLine={false} axisLine={false} width={52} />
+          <Tooltip content={<UsageTooltip />} filterNull={false} />
+          <Line type="linear" dataKey="inputTokens" name="Input" stroke="#716584" strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />
+          <Line type="linear" dataKey="outputTokens" name="Output" stroke="#C68D45" strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function TokenUsage({ usage, page, onPageChange, interval, onIntervalChange, loading }) {
+  const models = usage?.models || [];
+  const recent = usage?.recent || [];
+  const totals = models.reduce((sum, item) => ({
+    input: sum.input + item.inputTokens,
+    output: sum.output + item.outputTokens,
+    total: sum.total + item.totalTokens,
+    requests: sum.requests + item.requests,
+    reported: sum.reported + item.reported,
+  }), { input: 0, output: 0, total: 0, requests: 0, reported: 0 });
+  const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const chart = usage?.chart || [];
+  const columns = [
+    { key: "time", label: "Time", render: (item) => <span className="whitespace-nowrap text-xs">{item.timestamp ? stamp.format(new Date(item.timestamp)) : "—"}</span> },
+    { key: "model", label: "Model", render: (item) => <span className="text-xs">{item.provider} · {item.model}</span> },
+    { key: "step", label: "Step", render: (item) => <span className="text-xs">{item.stage === "decision" ? "Decision" : "Answer"}{!item.completed && " · interrupted"}</span> },
+    ...[["inputTokens", "Input"], ["outputTokens", "Output"], ["totalTokens", "Total"]].map(([key, label]) => ({ key, label, render: (item) => <span className="text-xs tabular-nums">{item.usageAvailable ? number.format(item[key]) : "—"}</span> })),
+  ];
   return (
     <section className={panel}>
-      <PanelHeader title="Model allocation" description="Configured models and the agents assigned to them">
-        <SectionLink href="/settings">Models</SectionLink>
-      </PanelHeader>
-      {models.length === 0 ? (
-        <EmptyState icon={Server}>Add a model in Settings to assign it to your agents.</EmptyState>
+      <PanelHeader title="Token usage" description="Provider-reported chat model usage, recorded per request" />
+      {!totals.requests ? (
+        <EmptyState icon={Layers}>Usage appears here after a new chat model request.</EmptyState>
       ) : (
-        <ul className="divide-y divide-[#E8E5DE] px-5">
-          {models.map((model) => (
-            <li key={model.id} className="flex items-center justify-between gap-3 py-3.5">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#F3F0E8] text-[#8F8C83]">
-                  <Server className="h-4 w-4" strokeWidth={1.7} />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold" title={model.name}>{model.name}</p>
-                  <p className="mt-1 truncate text-[11px] text-[#6B6A64]" title={model.model}>{model.provider} · {model.model}</p>
-                </div>
+        <div className="space-y-5 p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {[["Input tokens", totals.input], ["Output tokens", totals.output], ["Total tokens", totals.total]].map(([label, value]) => (
+              <div key={label} className="rounded-md bg-[#F3F0E8] p-4">
+                <p className="text-xs text-[#6B6A64]">{label}</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums">{totals.reported ? number.format(value) : "—"}</p>
               </div>
-              <span className="shrink-0 text-xs tabular-nums text-[#6B6A64]">{number.format(model.agentCount)} {model.agentCount === 1 ? "agent" : "agents"}</span>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </div>
+          <p className="text-xs leading-5 text-[#6B6A64]">
+            {number.format(totals.reported)} of {number.format(totals.requests)} requests reported usage. Totals exclude unavailable usage and may be incomplete. Historical chats and embedding usage are not included.
+          </p>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold">Usage by model</p>
+            {models.map((item) => (
+              <div key={`${item.provider}:${item.model}`} className="flex flex-wrap justify-between gap-2 text-xs text-[#6B6A64]">
+                <span>{item.provider} · {item.model}</span>
+                <span className="tabular-nums">{item.reported ? number.format(item.totalTokens) : "—"} total tokens · {number.format(item.reported)}/{number.format(item.requests)} reported</span>
+              </div>
+            ))}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div><p className="text-xs font-semibold">Token usage over time</p><p className="mt-1 text-xs text-[#6B6A64]">UTC · {interval === "hour" ? "last 48 hours" : interval === "day" ? "last 30 days" : interval === "week" ? "last 12 weeks" : "last 12 months"} · gaps indicate unreported usage</p></div>
+              <label className="flex items-center gap-2 text-xs text-[#6B6A64]">Group by
+                <select aria-label="Token usage time grouping" value={interval} onChange={(event) => onIntervalChange(event.target.value)} disabled={loading} className="rounded border border-[#D8D5CC] bg-[#FAF9F5] px-2 py-2 text-xs text-[#171717]">
+                  <option value="hour">Hour</option><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option>
+                </select>
+              </label>
+            </div>
+            <p className="mt-3 text-xs text-[#6B6A64]"><span className="mr-1 inline-block h-2 w-2 bg-[#716584]" /> Input <span className="ml-3 mr-1 inline-block h-2 w-2 bg-[#C68D45]" /> Output</p>
+            {chart.length ? <UsageChart data={chart} interval={interval} /> : <p className="mt-3 text-xs text-[#6B6A64]">No requests in this period.</p>}
+            <p className="mt-2 text-xs text-[#6B6A64]">Empty periods show zero recorded requests. Partial reports may undercount usage; hover for details.</p>
+          </div>
+          <div><p className="text-xs font-semibold">Model requests</p><DataTable columns={columns} data={recent} getRowId={(item) => item.id} page={page} onPageChange={onPageChange} serverPagination totalRecords={usage.totalRequests} pageSize={10} isLoading={loading} recordLabel="requests" emptyState={<div className="p-5 text-xs text-[#6B6A64]">No requests on this page.</div>} /></div>
+        </div>
       )}
     </section>
   );
@@ -218,13 +249,15 @@ export default function DashboardOverview() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
+  const [usagePage, setUsagePage] = useState(0);
+  const [interval, setInterval] = useState("day");
 
   useEffect(() => {
     const controller = new AbortController();
 
     async function loadDashboard() {
       try {
-        const response = await fetch("/api/protected/dashboard", {
+        const response = await fetch(`/api/protected/dashboard?usagePage=${usagePage}&interval=${interval}`, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -240,7 +273,7 @@ export default function DashboardOverview() {
 
     loadDashboard();
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, usagePage, interval]);
 
   function refreshDashboard() {
     setError("");
@@ -289,9 +322,8 @@ export default function DashboardOverview() {
           <div className="grid gap-5 lg:grid-cols-2">
             <DocumentReadiness documents={data.documents} />
             <AgentCoverage agents={data.agentCoverage} agentCount={data.agentCount} />
-            <RecentDocuments documents={data.recentDocuments} />
-            <ModelAllocation models={data.models} />
           </div>
+          <TokenUsage usage={data.tokenUsage} page={usagePage} onPageChange={(page) => { setLoading(true); setUsagePage(page); }} interval={interval} onIntervalChange={(value) => { setLoading(true); setInterval(value); }} loading={loading} />
         </div>
       )}
     </div>

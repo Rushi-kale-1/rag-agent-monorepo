@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { ObjectId } from "mongodb";
 
 import { getOwnedAgent } from "@/lib/agents/agentAccess";
@@ -34,7 +35,7 @@ export async function GET(request, { params }) {
       downloadUrl: await createDownloadUrl(file.objectKey),
     });
   } catch (error) {
-    console.error("GET /api/protected/agents/[id]/files/[fileId]/download error:", error);
+    logger.error({ errorType: error?.name }, "GET /api/protected/agents/[id]/files/[fileId]/download error:");
 
     return Response.json(
       { success: false, message: "Unable to prepare the file download." },

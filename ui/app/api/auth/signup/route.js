@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import bcrypt from "bcryptjs";
 import { userDas } from "@/lib/db/collectionDas/userDas.js";
 
@@ -42,7 +43,7 @@ export async function POST(request) {
       message: "Account created successfully",
     });
   } catch (error) {
-    console.error(error);
+    logger.error({ errorType: error?.name }, "Request failed");
 
     return Response.json(
       {

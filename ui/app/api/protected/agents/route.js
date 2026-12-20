@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import { DEFAULT_RAG_CONFIG, validateRagConfig } from "@/lib/agents/ragConfig";
 import { modelId, modelsCollection } from "@/lib/models/config";
 import { agentDas } from "@/lib/db/collectionDas/agentDas";
@@ -28,7 +29,7 @@ export async function GET(request) {
       agents: agents.map((agent) => serializeAgent({ ...agent, model: names.get(agent.modelConfigId) || agent.model })),
     });
   } catch (error) {
-    console.error("GET /api/protected/agents error:", error);
+    logger.error({ errorType: error?.name }, "GET /api/protected/agents error:");
 
     return Response.json(
       { success: false, message: "Unable to load agents." },
@@ -87,7 +88,7 @@ export async function POST(request) {
       { status: 201 }
     );
   } catch (error) {
-    console.error("POST /api/protected/agents error:", error);
+    logger.error({ errorType: error?.name }, "POST /api/protected/agents error:");
 
     return Response.json(
       { success: false, message: "Unable to create agent." },

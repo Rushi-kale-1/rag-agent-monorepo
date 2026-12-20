@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -8,11 +9,12 @@ async function forward(request, { params }) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const valid = path[0] === "conversations" && (
     path.length === 1 ||
+    (uuid.test(path[1]) && path.length === 2) ||
     (uuid.test(path[1]) && path.length === 3 && ["messages", "events"].includes(path[2])) ||
     (uuid.test(path[1]) && path.length === 5 && path[2] === "messages" && uuid.test(path[3]) && path[4] === "retry")
   );
   if (!valid) return Response.json({ detail: "Not found" }, { status: 404 });
-  const url = `${(process.env.CHAT_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/$/, "")}/chat/${path.map(encodeURIComponent).join("/")}`;
+  const url = `${(process.env.CHAT_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/$/, "")}/chat/${path.map(encodeURIComponent).join("/")}${request.nextUrl.search}`;
   try {
     const response = await fetch(url, {
       method: request.method,
@@ -34,7 +36,7 @@ async function forward(request, { params }) {
       },
     });
   } catch (error) {
-    console.error("Chat service unavailable", error);
+    logger.error({ errorType: error?.name }, "Chat service unavailable");
     return Response.json(
       { detail: "Chat service unavailable" },
       { status: 503 },
@@ -42,4 +44,4 @@ async function forward(request, { params }) {
   }
 }
 
-export { forward as GET, forward as POST };
+export { forward as GET, forward as POST, forward as DELETE };

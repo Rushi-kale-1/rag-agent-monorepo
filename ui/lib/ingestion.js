@@ -1,3 +1,4 @@
+import logger from "@/lib/logger";
 import Redis from "ioredis";
 
 let redis;
@@ -13,7 +14,7 @@ function getRedis() {
       connectTimeout: 3000,
       retryStrategy: () => null,
     });
-    redis.on("error", (error) => console.error("Redis connection", error.message));
+    redis.on("error", (error) => logger.error({ errorType: error?.name }, "Redis connection"));
     redis.on("end", () => { redis = undefined; });
   }
   return redis;
